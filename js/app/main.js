@@ -12,6 +12,10 @@ import { mountLogo } from './logo.js';
 import * as store from './store.js';
 import * as cloud from './cloud.js';
 import { findNgWord, NG_MESSAGE, findContactInfo, CONTACT_MESSAGE } from './ngwords.js';
+import * as I from './insights.js';
+
+/* ---------- 部位の色（カレンダーやメニューの印） ---------- */
+const PART_COLOR = { chest: '#ef6b5b', back: '#4aa3ff', shoulder: '#f2c75c', leg: '#39d9c6', arm: '#b48cff', abs: '#ff9f43', cardio: '#9aa6b1' };
 
 /* ---------- 状態 ---------- */
 const KEY = 'kmg2.demo.state';
@@ -945,15 +949,50 @@ const norm = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[�
 const timer = { preset: 60, endAt: 0, remain: 60, running: false };
 try { Object.assign(timer, { preset: Number(localStorage.getItem('kmg2.demo.timer')) || 60 }); timer.remain = timer.preset; } catch (e) {}
 function timerRemain() { return timer.running ? Math.max(0, Math.ceil((timer.endAt - Date.now()) / 1000)) : timer.remain; }
+const timerOpts = () => ({ auto: state.timerAuto !== false, sound: state.timerSound !== false });
+function startTimer(sec = timer.preset) {
+  timer.remain = sec;
+  timer.endAt = Date.now() + sec * 1000;
+  timer.running = true;
+  unlockAudio();
+}
+// 休憩の終わり: 音（3回ピッ）と振動。画面が裏にある時も、戻った時に一度だけ知らせる
+let audioCtx = null;
+function unlockAudio() {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) {}
+}
+function beep() {
+  if (!audioCtx) return;
+  try {
+    [0, 0.25, 0.5].forEach((t) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'square'; o.frequency.value = 880;
+      g.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.12, audioCtx.currentTime + t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t + 0.16);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.18);
+    });
+  } catch (e) {}
+}
+setInterval(() => {
+  if (!timer.running || timerRemain() > 0) return;
+  timer.running = false;
+  timer.remain = 0;
+  if (timerOpts().sound) beep();
+  try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {}
+  toast('休憩終了！次のセットへ');
+}, 250);
 
 // セットの要約（例: 60kg×10 / 60kg×9）
+const nf = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? v : String(Number(v)));
 function setsSummary(ex, sets) {
   const f = (x) => ({
-    wr: `${x.kg}kg×${x.reps}`,
-    bw: `${x.reps}回${x.addKg ? `(+${x.addKg}kg)` : ''}`,
-    assist: `補助${x.assistKg}kg×${x.reps}`,
-    time: `${x.sec}秒`,
-    cardio: `${x.min}分${x.km ? ` ${x.km}km` : ''}`,
+    wr: `${nf(x.kg)}kg×${nf(x.reps)}`,
+    bw: `${nf(x.reps)}回${x.addKg ? `(+${nf(x.addKg)}kg)` : ''}`,
+    assist: `補助${nf(x.assistKg)}kg×${nf(x.reps)}`,
+    time: `${nf(x.sec)}秒`,
+    cardio: `${nf(x.min)}分${x.km ? ` ${nf(x.km)}km` : ''}`,
   })[ex.method];
   return sets.map(f).join(' / ');
 }
@@ -967,17 +1006,30 @@ function trainingForm({ inSheet, editId, onSaved }) {
   const body = h('div', { class: inSheet ? 'sheet-body' : 'pad' });
   const status = h('span', { class: 'sync', 'aria-live': 'polite' }, d.entries.length ? '下書き保存済み（この端末）' : '');
   const saveBtn = h('button', { class: 'btn primary lg', style: 'flex:1' }, editing ? '変更を保存' : '記録を保存');
-  const foot = h('div', { class: 'sheet-foot' }, h('div', { style: 'flex:1;min-width:0' }, status), saveBtn);
+  const restChip = h('button', { class: 'rest-chip', hidden: true, onclick: () => document.getElementById('rest-timer')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) });
+  const foot = h('div', { class: 'sheet-foot' }, h('div', { style: 'flex:1;min-width:0' }, status, restChip), saveBtn);
+  let footSeen = false; // 画面に出たあと外れたら止める
+  const chipIv = setInterval(() => {
+    if (foot.isConnected) footSeen = true;
+    else { if (footSeen) clearInterval(chipIv); return; }
+    const r = timerRemain();
+    restChip.hidden = !timer.running;
+    if (timer.running) restChip.textContent = `休憩 ${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`;
+  }, 250);
   const errors = {};
   let query = '';
   let searchOpen = !d.entries.length;
 
   function changed() { if (!editing) saveDraftSoon(d, status); else status.textContent = '未保存の変更があります'; }
+  let pbs = {};
   function draw() {
     const focusId = document.activeElement && document.activeElement.id;
+    pbs = I.personalBests(store.listWorkouts(), store.exById, { excludeId: editId });
     fill(body);
     const dateIn = h('input', { class: 'in', type: 'date', id: 'tr-date', value: d.date, max: today(), onchange: (e) => { d.date = e.target.value; changed(); } });
     body.append(h('label', { class: 'field', for: 'tr-date', style: 'margin-bottom:10px' }, h('span', {}, '日付'), dateIn));
+    if (!editing) body.append(weekBar());
+    if (!editing) { const q = quickStart(); if (q) body.append(q); }
     body.append(h('div', { class: 'chips', role: 'group', 'aria-label': '部位で絞り込み', style: 'margin-bottom:10px' },
       ...PART_FILTERS.concat([{ id: 'bwonly', name: '自重' }]).map((p) => h('button', { 'aria-pressed': String(d.filter === p.id), onclick: () => { d.filter = p.id; query = ''; searchOpen = true; changed(); draw(); } }, p.name))));
 
@@ -1066,11 +1118,47 @@ function trainingForm({ inSheet, editId, onSaved }) {
   let cnt;
 
   function addEntry(x) {
-    d.entries.push({ id: uid(), exId: x.id, sets: [{ id: uid(), done: false }], ...(x.custom ? { custom: { name: x.name, part: x.part, method: x.method } } : {}) });
+    // 前回の重さ・回数を最初から入れておく（完了はオフ。やった分だけチェックを付ける）
+    const prev = store.previousFor(x.id, d.date, editId);
+    const sets = prev && prev.sets.length ? prev.sets.map(copySet) : [{ id: uid(), done: false }];
+    d.entries.push({ id: uid(), exId: x.id, sets, ...(x.custom ? { custom: { name: x.name, part: x.part, method: x.method } } : {}) });
+    if (x.part && PART_FILTERS.some((p) => p.id === x.part)) d.filter = x.part;
     query = '';
     searchOpen = false;
     changed();
     draw();
+  }
+
+  function startMenu(menu) {
+    d.entries = d.entries.concat(menu.entries.map((en) => ({ id: uid(), exId: en.exId, sets: en.sets.map(copySet), ...(en.custom ? { custom: en.custom } : {}) })));
+    if (menu.parts[0]) d.filter = menu.parts[0];
+    searchOpen = false;
+    changed();
+    draw();
+    toast(`${md(menu.date)}のメニューを入れました（完了はオフ）`);
+  }
+  // すぐ記録するための候補（記録画面の上）
+  function quickStart() {
+    const all = store.listWorkouts();
+    const menus = I.recentMenus(all.filter((w) => w.date !== d.date), store.exById, 3);
+    const recent = I.recentExercises(all, 8).filter((en) => !d.entries.some((e) => e.exId === en.exId));
+    if (!menus.length && !recent.length) return null;
+    const card = h('div', { class: 'card quick' });
+    if (!d.entries.length && menus.length) {
+      card.append(h('div', { class: 'q-h' }, '前回のメニューで始める'),
+        ...menus.map((m) => h('button', { class: 'menu-btn', onclick: () => startMenu(m) },
+          h('span', { class: 'menu-date' }, `${md(m.date)}（${I.dowOf(m.date)}）`),
+          h('span', { class: 'menu-parts' }, ...m.parts.map((p) => h('i', { class: 'part-dot', style: `background:${PART_COLOR[p] || '#9aa6b1'}` }))),
+          h('span', { class: 'menu-names' }, m.names.join('・')))));
+    }
+    if (recent.length) {
+      card.append(h('div', { class: 'q-h' }, d.entries.length ? '最近の種目を追加' : 'または、最近の種目から'),
+        h('div', { class: 'chips wrap' }, ...recent.map((en) => {
+          const ex = store.exById(en.exId, en);
+          return h('button', { onclick: () => addEntry(ex) }, ex.name);
+        })));
+    }
+    return card;
   }
 
   function entryCard(en) {
@@ -1082,6 +1170,8 @@ function trainingForm({ inSheet, editId, onSaved }) {
       h('h3', {}, ex.name),
       h('span', { class: 'pill' }, PART_FILTERS.find((p) => p.id === ex.part).name),
       h('button', { class: 'del', 'aria-label': `${ex.name}を削除`, onclick: () => { const i = d.entries.indexOf(en); d.entries.splice(i, 1); changed(); draw(); toast('種目を削除しました', false, { label: '取り消す', fn: () => { d.entries.splice(i, 0, en); changed(); draw(); } }); } }, '×')));
+    const best = pbs[en.exId];
+    if (best) card.append(h('div', { class: 'best' }, h('span', { class: 'best-k' }, '自己ベスト'), `${best.label}（${md(best.date)}）`));
     if (prev) {
       const sum = setsSummary(ex, prev.sets);
       card.append(h('div', { class: 'prev' }, h('span', {}, `前回（${prev.date.slice(5).replace('-', '/')}）${sum}`),
@@ -1091,8 +1181,10 @@ function trainingForm({ inSheet, editId, onSaved }) {
     table.append(h('thead', {}, h('tr', {}, h('th', {}, 'セット'), ...cols.map((c) => h('th', {}, c.label + (c.optional ? '（任意）' : ''))), h('th', {}, '完了'), h('th', {}, h('span', { class: 'sr' }, '削除')))));
     const tb = h('tbody');
     en.sets.forEach((s, i) => {
-      const tr = h('tr', { class: s.done ? 'done' : '' });
-      tr.append(h('td', { class: 'no' }, String(i + 1)));
+      const sc = I.setScore(ex.method, s);
+      const isPr = s.done && best && sc != null && sc > best.score + 1e-9;
+      const tr = h('tr', { class: (s.done ? 'done' : '') + (isPr ? ' pr' : '') });
+      tr.append(h('td', { class: 'no', title: isPr ? '自己ベスト更新' : '' }, isPr ? '★' : String(i + 1)));
       cols.forEach((c) => {
         const id = `in-${s.id}-${c.k}`;
         tr.append(h('td', {}, h('div', { class: 'cell' },
@@ -1100,7 +1192,11 @@ function trainingForm({ inSheet, editId, onSaved }) {
             oninput: (e) => { s[c.k] = e.target.value; changed(); } }),
           h('span', { class: 'unit' }, c.unit))));
       });
-      const chk = h('button', { class: 'check', 'aria-pressed': String(!!s.done), 'aria-label': `${i + 1}セット目を完了`, onclick: () => { s.done = !s.done; changed(); draw(); } });
+      const chk = h('button', { class: 'check', 'aria-pressed': String(!!s.done), 'aria-label': `${i + 1}セット目を完了`, onclick: () => {
+        s.done = !s.done;
+        if (s.done && timerOpts().auto && ex.method !== 'cardio') startTimer();
+        changed(); draw();
+      } });
       chk.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
       tr.append(h('td', {}, chk));
       tr.append(h('td', {}, h('button', { class: 'del', 'aria-label': `${i + 1}セット目を削除`, onclick: () => {
@@ -1142,12 +1238,14 @@ function trainingForm({ inSheet, editId, onSaved }) {
     const card = h('div', { class: 'card timer', style: 'margin-top:12px' });
     const stateLbl = h('span', { class: 'small muted', 'aria-live': 'polite' });
     function fmt(n) { return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; }
+    let lastRun = timer.running;
     function paint() {
       const r = timerRemain();
       t.textContent = fmt(r);
-      const done = timer.running && r === 0;
+      const done = !timer.running && timer.remain === 0;
       card.classList.toggle('done', done);
-      if (done) { timer.running = false; timer.remain = 0; stateLbl.textContent = '休憩終了'; drawBtns(); }
+      if (done) stateLbl.textContent = '休憩終了';
+      if (lastRun !== timer.running) { lastRun = timer.running; drawBtns(); }
     }
     const btns = h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;width:100%' });
     function drawBtns() {
@@ -1156,7 +1254,7 @@ function trainingForm({ inSheet, editId, onSaved }) {
           onclick: () => { timer.preset = sec; timer.running = false; timer.remain = sec; try { localStorage.setItem('kmg2.demo.timer', sec); } catch (e) {} stateLbl.textContent = ''; paint(); drawBtns(); } }, `${sec}秒`)),
         h('button', { class: 'btn primary', style: 'min-height:40px', onclick: () => {
           if (timer.running) { timer.remain = timerRemain(); timer.running = false; stateLbl.textContent = '一時停止中'; }
-          else { if (timer.remain <= 0) timer.remain = timer.preset; timer.endAt = Date.now() + timer.remain * 1000; timer.running = true; stateLbl.textContent = ''; }
+          else { startTimer(timer.remain > 0 ? timer.remain : timer.preset); stateLbl.textContent = ''; }
           paint(); drawBtns();
         } }, timer.running ? '一時停止' : timer.remain < timer.preset && timer.remain > 0 ? '再開' : '開始'),
         h('button', { class: 'btn', style: 'min-height:40px', onclick: () => { if (timer.running) timer.endAt += 30000; else timer.remain += 30; paint(); } }, '+30秒'),
@@ -1164,7 +1262,15 @@ function trainingForm({ inSheet, editId, onSaved }) {
       );
     }
     drawBtns();
-    card.append(h('b', {}, '休憩'), t, stateLbl, btns, h('span', { class: 'small muted' }, '音・通知はまだ出ません（画面表示のみ）'));
+    const opt = (key, label) => {
+      const inp = h('input', { type: 'checkbox', role: 'switch', id: 'tm-' + key });
+      inp.checked = state[key] !== false;
+      inp.onchange = () => { state[key] = inp.checked; persist(); if (inp.checked) unlockAudio(); };
+      return h('label', { class: 'toggle mini', for: 'tm-' + key }, h('span', {}, label), inp);
+    };
+    card.id = 'rest-timer';
+    card.append(h('b', {}, '休憩'), t, stateLbl, btns,
+      h('div', { class: 'timer-opts' }, opt('timerAuto', 'セット完了で自動スタート'), opt('timerSound', '終わったら音で知らせる（振動も）')));
     paint();
     const iv = setInterval(() => { if (!card.isConnected) return clearInterval(iv); paint(); }, 250);
     return card;
@@ -1197,15 +1303,15 @@ function trainingForm({ inSheet, editId, onSaved }) {
     if (!valid) { errors.form = '完了チェックの付いたセットが1つ以上必要です'; draw(); return; }
     if (d.date > today()) { errors.form = '未来の日付には記録できません'; draw(); return; }
     const { gain, bonus } = store.expGainOf(d.entries, d.date, editId);
+    const prs = I.newRecords(d.entries, store.listWorkouts(), store.exById, { excludeId: editId });
+    const savedDate = d.date;
     const saved = store.saveWorkout({ id: editId, date: d.date, entries: d.entries });
     if (!saved) { errors.form = 'この端末に保存できませんでした（容量不足の可能性）。入力はそのまま残っています'; draw(); return; }
-    const txt = Object.entries(gain).map(([q, v]) => `${PARTS.find((x) => x.id === q).name} +${v}EXP`).concat(bonus ? [`継続 +${bonus}EXP`] : []).join('・');
     const dropped = d.entries.some((en) => en.sets.some((x) => !x.done));
     if (editing) {
       toast('変更を保存しました');
     } else {
       try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
-      toast(`保存しました${txt ? '・' + txt : ''}${dropped ? '（未完了のセットは保存していません）' : ''}`);
       Object.assign(d, { date: today(), entries: [], comment: '' });
       searchOpen = true;
       status.textContent = '';
@@ -1213,6 +1319,9 @@ function trainingForm({ inSheet, editId, onSaved }) {
     }
     store.profileChanged();
     if (onSaved) onSaved(saved);
+    // シートで記録した時は画面の描き直しでシートが閉じるので、そのあとに出す
+    if (!editing) setTimeout(() => openCelebration({ gain, bonus, prs, date: savedDate, dropped }), 60);
+    else if (prs.length) toast(`自己ベスト更新！ ${prs[0].name} ${prs[0].label}`);
   };
 
   draw();
@@ -1277,11 +1386,46 @@ async function copyMenuToDraft(w) {
       { label: 'キャンセル', value: null }, { label: '追加', value: 'add' }, { label: '置き換え', value: 'replace', primary: true }]);
     if (!mode) return;
   }
-  const copied = w.entries.map((en) => ({ id: uid(), exId: en.exId, sets: en.sets.map(copySet) }));
+  const copied = w.entries.map((en) => ({ id: uid(), exId: en.exId, sets: en.sets.map(copySet), ...(en.custom ? { custom: en.custom } : {}) }));
   const next = { date: today(), filter: cur.filter, comment: mode === 'add' ? cur.comment : '', entries: mode === 'add' ? cur.entries.concat(copied) : copied };
   try { localStorage.setItem(DRAFT_KEY, JSON.stringify(next)); } catch (e) {}
   goRecord();
   toast(`${w.date.slice(5).replace('-', '/')}のメニューをコピーしました（完了はオフ）`);
+}
+
+/* ---------- 今週の目標（週に何日やるか）。この端末の設定 ---------- */
+const weekGoal = () => Math.min(7, Math.max(1, Number(state.weekGoal) || 3));
+function weekBar() {
+  const all = store.listWorkouts();
+  const n = I.weekProgress(all, today()), goal = weekGoal();
+  const streak = I.weekStreak(all, goal, today());
+  return h('div', { class: 'week-bar', role: 'img', 'aria-label': `今週の目標 ${goal}日のうち ${n}日` },
+    h('span', { class: 'wk-l' }, '今週'),
+    h('span', { class: 'wk-dots' }, ...Array.from({ length: Math.max(goal, n) }, (_, i) => h('i', { class: i < n ? 'on' : '' }))),
+    h('b', {}, `${n}/${goal}日`),
+    n >= goal ? h('span', { class: 'wk-ok' }, '達成！') : h('span', { class: 'wk-l' }, `あと${goal - n}日`),
+    streak >= 2 ? h('span', { class: 'wk-streak' }, `${streak}週連続`) : null);
+}
+
+// 保存したあとのまとめ（EXP・自己ベスト・今週の目標）
+function openCelebration({ gain, bonus, prs, date, dropped }) {
+  const all = store.listWorkouts();
+  const n = I.weekProgress(all, today()), goal = weekGoal();
+  const streak = I.weekStreak(all, goal, today());
+  const chips = Object.entries(gain).map(([q, v]) => h('span', { class: 'pill reward' }, `${PARTS.find((x) => x.id === q).name} +${v}EXP`))
+    .concat(bonus ? [h('span', { class: 'pill reward' }, `継続 +${bonus}EXP`)] : []);
+  const body = h('div', { class: 'sheet-body stack celebrate' },
+    h('div', { class: 'cel-char' }, charEl({ ...myLook(), face: prs.length ? 'sparkle' : 'joy', pose: 'stand' }, 'detail', { label: 'あなたのキャラクター', css: 150 })),
+    prs.length ? h('div', { class: 'card pr-card' }, h('b', {}, '自己ベスト更新！'),
+      ...prs.map((r) => h('div', { class: 'pr-row' }, h('span', {}, r.name), h('b', {}, r.label), h('small', { class: 'muted' }, `前回のベスト ${r.prev}`)))) : null,
+    chips.length ? h('div', { class: 'chips wrap' }, ...chips) : null,
+    date === today() ? h('div', { class: 'card' }, weekBar(), n >= goal ? h('p', { class: 'small', style: 'margin:6px 0 0' }, streak >= 2 ? `今週の目標を達成。${streak}週続いています！` : '今週の目標を達成しました！') : null) : null,
+    dropped ? h('p', { class: 'small muted', style: 'margin:0' }, '完了のチェックが付いていないセットは保存していません。') : null);
+  const foot = h('div', { class: 'sheet-foot' });
+  const sh = openSheet({ title: prs.length ? 'おつかれさま！ベスト更新！' : 'おつかれさま！', body, foot, expandable: false });
+  sh.sheet.style.height = 'auto';
+  foot.append(h('button', { class: 'btn', style: 'flex:1', onclick: () => sh.close() }, '閉じる'),
+    h('button', { class: 'btn primary', style: 'flex:1.4', onclick: () => { sh.close(); location.hash = '#/gym'; } }, 'ジムを見る'));
 }
 
 /* ============================================================
@@ -1381,6 +1525,8 @@ function bodyForm() {
 const PERIODS = [['1m', '1ヶ月', 30], ['3m', '3ヶ月', 91], ['6m', '6ヶ月', 182], ['1y', '1年', 365], ['all', '全期間', 0]];
 let histTab = 'training';
 let histPeriod = '1m';
+let histMonth = null; // カレンダーで見ている月（YYYY-MM）
+let histEx = null; // 「伸び」で見ている種目
 const md = (d) => d.slice(5).replace('-', '/');
 
 function renderHistory() {
@@ -1391,8 +1537,11 @@ function renderHistory() {
     const from = days ? store.ymd(new Date(Date.now() - (days - 1) * 86400e3)) : '0000-00-00';
     const to = today();
     fill(box, 
-      h('div', { class: 'seg', role: 'tablist' }, ...[['training', 'トレーニング'], ['weight', '体重'], ['kcal', 'カロリー'], ['pfc', 'PFC']].map(([k, n]) =>
-        h('button', { role: 'tab', 'aria-selected': String(histTab === k), onclick: () => { histTab = k; draw(); } }, n))),
+      h('div', { class: 'seg', role: 'tablist' }, ...[['training', '記録'], ['progress', '伸び'], ['weight', '体重'], ['kcal', 'カロリー'], ['pfc', 'PFC']].map(([k, n]) =>
+        h('button', { role: 'tab', 'aria-selected': String(histTab === k), onclick: () => { histTab = k; draw(); } }, n))));
+    if (histTab === 'progress') { box.append(...progressView(draw)); return; }
+    if (histTab === 'training') box.append(calendarCard(draw));
+    box.append(
       h('div', { class: 'chips' }, ...PERIODS.map(([k, n]) => h('button', { 'aria-pressed': String(histPeriod === k), onclick: () => { histPeriod = k; draw(); } }, n))),
       h('p', { class: 'small muted', style: 'margin:0' }, days ? `${md(from)} 〜 ${md(to)}` : '全期間'),
     );
@@ -1403,12 +1552,112 @@ function renderHistory() {
   cleanup.push(() => {});
 }
 
+// 月のカレンダー。やった日に部位の色の印。押すとその日の記録
+function calendarCard(redraw) {
+  const all = store.listWorkouts();
+  const parts = I.partsByDate(all, store.exById);
+  const ym = histMonth || today().slice(0, 7);
+  const [Y, M] = ym.split('-').map(Number);
+  const first = new Date(Y, M - 1, 1), daysIn = new Date(Y, M, 0).getDate();
+  const lead = (first.getDay() + 6) % 7; // 月曜はじまり
+  const shift = (k) => { const d = new Date(Y, M - 1 + k, 1); histMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; redraw(); };
+  const monthDays = Object.keys(parts).filter((d) => d.startsWith(ym)).length;
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push(h('span', { class: 'cal-c empty' }));
+  for (let dd = 1; dd <= daysIn; dd++) {
+    const ds = `${ym}-${String(dd).padStart(2, '0')}`;
+    const p = parts[ds];
+    const cls = 'cal-c' + (p ? ' on' : '') + (ds === today() ? ' today' : '');
+    const inner = [h('span', { class: 'cal-n' }, String(dd)), p ? h('span', { class: 'cal-dots' }, ...[...p].slice(0, 3).map((q) => h('i', { style: `background:${PART_COLOR[q] || '#9aa6b1'}` }))) : null];
+    cells.push(p
+      ? h('button', { class: cls, 'aria-label': `${M}月${dd}日の記録`, onclick: () => { const w = all.find((x) => x.date === ds && x.entries.length); if (w) openWorkoutDetail(w); } }, ...inner)
+      : h('span', { class: cls }, ...inner));
+  }
+  return h('div', { class: 'card cal' },
+    h('div', { class: 'cal-h' },
+      h('button', { class: 'icon-btn', 'aria-label': '前の月', onclick: () => shift(-1) }, '‹'),
+      h('b', {}, `${Y}年${M}月`), h('span', { class: 'small muted' }, `${monthDays}日 記録`),
+      h('button', { class: 'icon-btn', 'aria-label': '次の月', disabled: ym >= today().slice(0, 7), onclick: () => shift(1) }, '›')),
+    h('div', { class: 'cal-g' }, ...'月火水木金土日'.split('').map((c) => h('span', { class: 'cal-w' }, c)), ...cells),
+    h('div', { class: 'cal-legend' }, ...PART_FILTERS.map((p) => h('span', {}, h('i', { style: `background:${PART_COLOR[p.id]}` }), p.name))));
+}
+
+// 種目ごとの伸び（日ごとの一番をグラフに）
+function progressView(redraw) {
+  const all = store.listWorkouts();
+  const list = I.doneExercises(all, store.exById);
+  if (!list.length) return [h('div', { class: 'empty' }, h('b', {}, 'まだ記録がありません'), '記録すると、種目ごとの伸びがここに出ます。')];
+  if (!histEx || !list.some((x) => x.exId === histEx)) histEx = list[0].exId;
+  const cur = list.find((x) => x.exId === histEx);
+  const ex = cur.ex;
+  const series = I.exerciseSeries(all, histEx, store.exById);
+  const pb = I.personalBests(all, store.exById)[histEx];
+  const sel = h('select', { class: 'in', id: 'pg-ex', onchange: (e) => { histEx = e.target.value; redraw(); } },
+    ...list.map((x) => { const o = h('option', { value: x.exId }, `${x.ex.name}（${x.n}回）`); if (x.exId === histEx) o.selected = true; return o; }));
+  const unit = ex.method === 'wr' ? 'kg' : ex.method === 'time' ? '秒' : ex.method === 'cardio' ? (series.some((p) => p.label.endsWith('km')) ? 'km' : '分') : '回';
+  const what = ex.method === 'wr' ? '推定1RM（その日いちばん強かったセットから計算）' : ex.method === 'cardio' ? 'その日いちばん長かった記録' : 'その日いちばんの記録';
+  const first = series[0], last = series[series.length - 1];
+  const diff = series.length >= 2 ? Math.round((last.value - first.value) * 10) / 10 : null;
+  return [
+    h('label', { class: 'field', for: 'pg-ex' }, h('span', {}, '種目'), sel),
+    h('div', { class: 'stats' },
+      h('div', {}, h('b', { class: 'sm' }, pb ? pb.label : '—'), h('span', {}, pb ? `自己ベスト（${md(pb.date)}）` : '自己ベスト')),
+      h('div', {}, h('b', {}, diff == null ? '—' : `${diff > 0 ? '+' : ''}${diff}${unit}`), h('span', {}, '最初→最新')),
+      h('div', {}, h('b', {}, `${series.length}日`), h('span', {}, '記録した日'))),
+    series.length >= 2
+      ? h('div', { class: 'card chart' }, h('div', { class: 'small muted' }, what), lineChart(series, unit))
+      : h('p', { class: 'small muted', style: 'margin:0' }, '2日以上記録すると、グラフが出ます。'),
+    h('div', { class: 'card', style: 'padding:4px 14px' }, h('ul', { class: 'unlock-list' },
+      ...series.slice().reverse().slice(0, 12).map((p) => h('li', {}, h('span', {}, `${md(p.date)}（${I.dowOf(p.date)}）`),
+        h('span', {}, p.label, pb && p.date === pb.date && p.label === pb.label ? h('span', { class: 'pill reward', style: 'margin-left:6px' }, 'ベスト') : null))))),
+  ];
+}
+// 折れ線（古い→新しい）。点の数が少なくても見やすいよう、上下に余白をとる
+function lineChart(points, unit) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const W = 340, H = 170, L = 40, R = 10, T = 12, B = 22;
+  const vals = points.map((p) => p.value);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = Math.max((hi - lo) * 0.15, hi * 0.02, 0.5);
+  lo -= pad; hi += pad;
+  const t0 = new Date(points[0].date + 'T00:00').getTime(), t1 = Math.max(new Date(points[points.length - 1].date + 'T00:00').getTime(), t0 + 86400e3);
+  const x = (d) => L + ((new Date(d + 'T00:00').getTime() - t0) / (t1 - t0)) * (W - L - R);
+  const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img', 'aria-label': '記録の推移' });
+  for (let i = 0; i <= 3; i++) {
+    const v = lo + ((hi - lo) * i) / 3;
+    svg.append(el('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: '#333a42', 'stroke-width': 1 }));
+    const t = el('text', { x: L - 4, y: y(v) + 4, 'text-anchor': 'end', 'font-size': 10, fill: '#b9c2ca' });
+    t.textContent = `${Math.round(v * 10) / 10}`;
+    svg.append(t);
+  }
+  [points[0].date, points[points.length - 1].date].forEach((d, i) => {
+    const t = el('text', { x: i ? W - R : L, y: H - 6, 'text-anchor': i ? 'end' : 'start', 'font-size': 10, fill: '#b9c2ca' });
+    t.textContent = md(d);
+    svg.append(t);
+  });
+  svg.append(el('polyline', { points: points.map((p) => `${x(p.date)},${y(p.value)}`).join(' '), fill: 'none', stroke: '#39d9c6', 'stroke-width': 2 }));
+  let best = points[0];
+  points.forEach((p) => { if (p.value >= best.value) best = p; });
+  points.forEach((p) => svg.append(el('circle', { cx: x(p.date), cy: y(p.value), r: p === best ? 4.5 : 3, fill: p === best ? '#f2c75c' : '#39d9c6' })));
+  const u = el('text', { x: W - R, y: 9, 'text-anchor': 'end', 'font-size': 10, fill: '#b9c2ca' });
+  u.textContent = unit;
+  svg.append(u);
+  return svg;
+}
+
 function trainingHistory(from, to) {
   const list = store.listWorkouts().filter((w) => w.date >= from && w.date <= to);
   if (!list.length) return [h('div', { class: 'empty' }, h('b', {}, 'この期間の記録はありません'), '記録タブかジムの「トレーニングを記録」から保存できます。')];
+  const sum = I.periodSummary(list, store.exById, from, to);
   const byDate = {};
   list.forEach((w) => (byDate[w.date] = byDate[w.date] || []).push(w));
-  return Object.entries(byDate).map(([date, ws]) => h('div', { class: 'card' },
+  const tiles = h('div', { class: 'stats' },
+    h('div', {}, h('b', {}, `${sum.days}日`), h('span', {}, '記録した日')),
+    h('div', {}, h('b', {}, `${sum.sets}`), h('span', {}, 'セット')),
+    h('div', {}, h('b', {}, sum.volume >= 1000 ? `${(sum.volume / 1000).toFixed(1)}t` : `${sum.volume}kg`), h('span', {}, '挙げた重さの合計')));
+  return [tiles].concat(Object.entries(byDate).map(([date, ws]) => h('div', { class: 'card' },
     h('b', {}, `${md(date)}（${'日月火水木金土'[new Date(date + 'T00:00').getDay()]}）`),
     ...ws.map((w) => h('button', { class: 'hist-item', onclick: () => openWorkoutDetail(w) },
       ...w.entries.map((en) => {
@@ -1416,7 +1665,7 @@ function trainingHistory(from, to) {
         return h('div', { class: 'hist-row' }, h('span', { class: 'pill' }, PART_FILTERS.find((q) => q.id === ex.part).name), h('span', {}, ex.name), h('small', { class: 'muted' }, setsSummary(ex, en.sets)));
       }),
       w.entries.length ? null : h('div', { class: 'small muted' }, 'ひとことのみ'),
-      w.comment ? h('div', { class: 'small muted' }, '「' + w.comment + '」') : null))));
+      w.comment ? h('div', { class: 'small muted' }, '「' + w.comment + '」') : null)))));
 }
 
 function openWorkoutDetail(w) {
@@ -1555,7 +1804,11 @@ function renderGrowth() {
       h('div', { class: 'stats' },
         h('div', {}, h('b', {}, `Lv.${tl.lv}`), h('span', {}, `総EXP ${total.toLocaleString()}`)),
         h('div', {}, h('b', {}, `${gr.days}日`), h('span', {}, '累計記録日')),
-        h('div', {}, h('b', {}, `${gr.week}回`), h('span', {}, '今週の記録'))),
+        h('div', {}, h('b', {}, `${gr.preview ? gr.week : I.weekProgress(store.listWorkouts(), today())}日`), h('span', {}, '今週の記録'))),
+      gr.preview ? null : h('div', { class: 'card stack', style: 'gap:8px' },
+        h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline' }, h('b', {}, '今週の目標'), h('small', { class: 'muted' }, '週に何日やるか')),
+        weekBar(),
+        h('div', { class: 'chips' }, ...[1, 2, 3, 4, 5, 6, 7].map((n) => h('button', { 'aria-pressed': String(weekGoal() === n), onclick: () => { state.weekGoal = n; persist(); route(); } }, `週${n}日`)))),
       h('button', { class: 'btn primary lg block', onclick: openDressSheet }, '着せ替え'),
       h('h2', { class: 'sec' }, '部位の成長', h('small', {}, '鍛えた分だけ、少しずつ変わる')),
       h('div', { class: 'parts' }, ...PARTS.map((p) => {

@@ -356,3 +356,66 @@ body.typing .view { padding-bottom: 16px; }
 .sync-pill.warn { color: var(--error); border-color: #7a3a3a; background: #2a1818; }
 
 .member .portrait canvas { max-width: 100%; }
+
+/* ---------- 記録を速くする部品 ---------- */
+.chips.wrap { flex-wrap: wrap; overflow: visible; }
+.quick { margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+.quick .q-h { font-size: 13px; color: var(--sub); font-weight: 700; }
+.menu-btn {
+  display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 4px 8px; text-align: left;
+  min-height: 52px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--text);
+}
+.menu-btn:active { border-color: var(--accent); }
+.menu-date { font-weight: 800; font-size: 14px; }
+.menu-parts { display: inline-flex; gap: 3px; }
+.menu-names { grid-column: 1 / -1; font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.part-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+
+/* 今週の目標 */
+.week-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; }
+.card .week-bar { margin-bottom: 0; }
+.week-bar .wk-l { color: var(--sub); }
+.wk-dots { display: inline-flex; gap: 4px; }
+.wk-dots i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--border); }
+.wk-dots i.on { background: var(--accent); border-color: var(--accent); }
+.wk-ok { color: var(--accent); font-weight: 800; }
+.wk-streak { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--reward); border: 1px solid #6b5520; background: #2a2518; border-radius: 10px; padding: 0 8px; }
+
+/* 自己ベスト */
+.best { font-size: 12px; color: var(--sub); margin: 2px 0 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.best-k { color: var(--reward); font-weight: 700; border: 1px solid #6b5520; background: #2a2518; border-radius: 6px; padding: 0 6px; }
+.sets tr.pr td.no { color: var(--reward); font-size: 16px; }
+.sets tr.pr { box-shadow: inset 3px 0 0 var(--reward); }
+
+/* 休憩タイマー */
+.timer-opts { width: 100%; display: flex; flex-direction: column; gap: 2px; }
+.toggle.mini { min-height: 36px; font-size: 13px; color: var(--sub); }
+.toggle.mini input { width: 40px; height: 24px; }
+.toggle.mini input::after { width: 18px; height: 18px; }
+.toggle.mini input:checked::after { left: 19px; }
+.rest-chip { display: inline-flex; align-items: center; min-height: 34px; margin-top: 2px; padding: 0 10px; border-radius: 17px; border: 0; background: var(--reward); color: #2a1a00; font-weight: 800; font-variant-numeric: tabular-nums; }
+.rest-chip[hidden] { display: none; }
+
+/* 保存のあとのまとめ */
+.celebrate .cel-char { display: flex; justify-content: center; }
+.pr-card { border-color: #6b5520; background: #2a2518; display: flex; flex-direction: column; gap: 6px; }
+.pr-card > b { color: var(--reward); font-size: 16px; }
+.pr-row { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; }
+.pr-row small { grid-column: 1 / -1; }
+
+/* カレンダー */
+.cal { padding: 10px 10px 12px; }
+.cal-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.cal-h b { flex: 1; text-align: center; font-size: 15px; }
+.cal-h .icon-btn { font-size: 22px; color: var(--text); }
+.cal-h .icon-btn:disabled { opacity: .3; }
+.cal-g { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.cal-w { text-align: center; font-size: 11px; color: var(--sub); padding-bottom: 2px; }
+.cal-c { aspect-ratio: 1 / 1; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12px; color: var(--sub); background: transparent; border: 0; padding: 0; }
+.cal-c.on { background: #1d3532; color: var(--text); font-weight: 800; }
+.cal-c.today { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cal-dots { display: flex; gap: 2px; height: 6px; }
+.cal-dots i { width: 6px; height: 6px; border-radius: 50%; }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; font-size: 11px; color: var(--sub); }
+.cal-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; }
+.stats b.sm { font-size: 15px; line-height: 1.6; white-space: nowrap; }
