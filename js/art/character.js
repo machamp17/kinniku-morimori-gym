@@ -210,12 +210,12 @@ function drawFace(S, look, kind, skin, hair, bobPx) {
   put(ex, ey, eyeRows(E.eye), false);
   put(ex, ey, eyeRows(E.eyeR || E.eye), true);
 
-  // 眉（目から離し、内側を下げない＝怒り顔にしない）
-  let brow = detail ? (fem ? ['..BBBB.', '.B.....'] : ['..BBBBB', '.BB....']) : fem ? ['.BB.'] : ['.BBB'];
+  // 眉（目の近くに置き、外側（こめかみ側）を太く・内側（鼻側）を細く払う＝凛々しく見せる）
+  let brow = detail ? (fem ? ['.BBBBB.', 'BB.....'] : ['BBBBBBB', 'BB.....']) : fem ? ['.BBB'] : ['BBB.'];
   if (E.browShape === 'flat') brow = [brow[0]];
-  if (E.browShape === 'worry') brow = detail ? ['....BB.', '.BBB...'] : ['..B.', '.B..'];
+  if (E.browShape === 'worry') brow = detail ? ['...BBB.', '.BBB...'] : ['..B.', '.B..'];
   const bx = detail ? 82 : 41;
-  const by = (detail ? (fem ? 50 : 51) : 23) + (E.brow || 0);
+  const by = (detail ? (fem ? 52 : 53) : 24) + (E.brow || 0);
   put(bx, by, brow, false);
   put(bx, by, brow, true);
 
@@ -290,7 +290,8 @@ export function drawCharacter(look, kind = 'detail') {
   const hairN = sphereNormal(hx - 2, hy - 6, 34);
   // 毛束どうしの境目は柔らかい線（ジム用は線なしで塊として見せる）、顔や体との境目は濃い線
   // 毛束どうしは右側の縁にだけ線を入れる（両側に入れると細かすぎて荒れる）
-  const hairLine = (grp, d) => (grp.startsWith('hair') ? (detail && d === 1 ? mix(hair[1], hair[2], 0.35) : null) : hair[0]);
+  // 毛束どうしの境目は、はっきりした線ではなく柔らかい継ぎ目にする（細い線が何本も並ぶとガサガサ見えるため）
+  const hairLine = (grp, d) => (grp.startsWith('hair') ? (detail && d === 1 ? mix(hair[2], hair[3], 0.4) : null) : hair[0]);
   const buzzRamp = [hair[0], mix(hair[1], skin[1], 0.2), mix(hair[2], skin[2], 0.28), mix(hair[3], skin[3], 0.36), mix(hair[3], skin[4], 0.46)];
   // ジム用は頭部だけ 1.2 倍（顔を読める大きさにする。首元基準で縦横同率）
   const headXf = kind === 'gym' ? { ox: 96, oy: 78 + bU, k: 1.2 } : null;
@@ -567,7 +568,16 @@ export function drawCharacter(look, kind = 'detail') {
 
   /* 頭 */
   S.xf = headXf;
-  for (const s of [-1, 1]) S.paint(Ell(hx + s * 23.6, hy + 9, 3.4, 5), skin, 'ear' + s);
+  for (const s of [-1, 1]) {
+    S.paint(Ell(hx + s * 23.6, hy + 9, 3.4, 5), skin, 'ear' + s);
+    if (detail) {
+      // 耳の内側のくぼみ（対輪）を一筋の影で（のっぺりした丸を避ける）
+      [-2, -0.6, 0.8].forEach((t) => {
+        const [px, py] = S.P(hx + s * 23.6 - s * 1.3, hy + 9 + t);
+        S.dot(px, py, skin[1]);
+      });
+    }
+  }
   const headN = sphereNormal(hx - 1, hy + 2, 30);
   S.paint(Union(Ell(hx, hy, fem ? 24.6 : 25, 23.5), Ell(hx, hy + 10, fem ? 20 : 21, 16)), skin, 'head', { normal: headN, bias: 0.34, hl: false });
   // あごの影を首へ
