@@ -26,7 +26,7 @@ const [, , scaleArg = '4', out = 'fx.png'] = process.argv;
 const scale = Number(scaleArg);
 
 const cells = [];
-for (const tier of [1, 2, 3]) for (const f of [0, 1]) cells.push(flameCanvas(tier, f));
+for (const tier of [1, 2]) for (const f of [0, 1]) cells.push(flameCanvas(tier, f));
 for (const s of ITEM_STEPS) cells.push(itemCanvas(s.id));
 
 const pad = 8;

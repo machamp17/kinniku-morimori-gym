@@ -675,13 +675,13 @@ function renderGym() {
     );
     drawNote();
   }
-  // 「応援が来ている」札。自分は未読があれば強調、他の人はもらった人数
+  // 「応援が来ている」札。自分は未読があれば強調。人数は出さない（もらった数の差を見せない）
   function cheerTag(m, x) {
     const n = m.me ? unread() : 0;
     const got = m.cheersGot | 0;
     if (!n && !got) return null;
     return h('span', { class: 'cheer-tag' + (n ? ' new' : '') + (n && !reduceMotion() ? ' bob' : '') + (x > 75 ? ' left' : '') },
-      n ? `応援が来た！${n}` : `応援${got}人`);
+      n ? `応援が来た！${n}` : '頑張れー！');
   }
   const candidates = () => pageMembers().filter((m) => m.comment);
   // 同時に3人まで（依頼者指示）。吹き出し同士が重ならない位置の人だけを組み合わせる。
