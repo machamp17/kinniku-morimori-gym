@@ -1,5 +1,5 @@
 // ジム画面の演出ドット絵（応援）。
-//   足元のアイテム: 24時間に応援を送った「人数」で増える（バナナ → プロテイン → おにぎり）
+//   足元のアイテム: 24時間に応援を送った「人数」で増える（おにぎり → プロテイン → 骨つき肉）
 //   背後の炎      : 24時間に応援をもらった「人数」で大きくなる
 // 小さく表示しても何か分かるよう、輪郭は濃く・形は単純にしてある。
 
@@ -13,21 +13,23 @@ const mk = (w, h) => {
 /* ---------- 足元のアイテム ---------- */
 const PAL = {
   K: '#2a1a10', // 輪郭
-  Y: '#ffd84a', y: '#e0a82a', b: '#7a5420', // バナナ
+  M: '#c2561f', m: '#ee9a4a', D: '#7f3413', // 肉
   W: '#f6f1e4', B: '#2f6fd0', R: '#e0463c', // シェイカー・おにぎり
   N: '#1f3b2c', // のり
 };
 const SPRITES = {
-  banana: [
-    '......bb.',
-    '.....KYYK',
-    '....KYYYK',
-    '...KYYYyK',
-    '..KYYYYyK',
-    '.KYYYYyK.',
-    'KYYYYyK..',
-    'KYYYyK...',
-    '.KKK.....',
+  meat: [
+    '.........KK..',
+    '........KWWK.',
+    '....KKK.KWWWK',
+    '..KKMMMKWWKK.',
+    '.KMMmmMMWK...',
+    'KMmmmMMMMK...',
+    'KMmmMMMMMK...',
+    'KMMMMMMMDK...',
+    '.KMMMMMDDK...',
+    '..KDDDDDK....',
+    '...KKKKK.....',
   ],
   shaker: [
     '..KKKK..',
@@ -55,9 +57,9 @@ const SPRITES = {
 };
 // 送った人数 → 置かれるもの（人数が増えるほど豪華に、すでにあるものは残る）
 export const ITEM_STEPS = [
-  { min: 1, id: 'banana', name: 'バナナ' },
+  { min: 1, id: 'onigiri', name: 'おにぎり' },
   { min: 3, id: 'shaker', name: 'プロテイン' },
-  { min: 5, id: 'onigiri', name: 'おにぎり' },
+  { min: 5, id: 'meat', name: '骨つき肉' },
 ];
 export const itemsFor = (sent) => ITEM_STEPS.filter((s) => (sent || 0) >= s.min);
 
