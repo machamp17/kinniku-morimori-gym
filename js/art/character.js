@@ -65,6 +65,7 @@ export const DEFAULT_LOOK = {
   wristband: false,
   stages: { chest: 0, back: 0, shoulder: 0, arm: 0, leg: 0, abs: 0 },
   face: 'smile', // smile | joy | focus
+  faceShape: 'round', // 目の形（顔立ち）
   pose: 'stand',
   frame: 0,
 };
@@ -112,10 +113,27 @@ export const FACES = [
   { id: 'fight', name: 'ファイト' },
 ];
 
+// 顔立ち（目の大きさ・形）。普段の表情（にっこり・ニカッ・ウインクの開いた方の目・ファイト）で使う
+// 「開いた目」だけを差し替える。びっくり・照れ等そのものの形が表情の個性である目は共通のまま。
+export const FACE_SHAPES = [
+  { id: 'round', name: 'ふつう' },
+  { id: 'big', name: 'ぱっちり' },
+  { id: 'sharp', name: 'キリッと' },
+  { id: 'gentle', name: 'やさしげ' },
+];
+const EYE_OPEN_SHAPES = {
+  round: { rows: ['.KKKK.', 'KKKKKK', 'IWWIII', 'IWWIII', 'IIIIII', 'IIiiiI', '.iiii.'], dy: 0 },
+  // ぱっちり: 一回り大きく、白目・光を広げて丸い印象に（トモダチコレクション寄りだが瞳の色数は増やさない）
+  big: { rows: ['KKKKK.', 'KKKKKK', 'KWWIII', 'IWWIII', 'IIIIII', 'IIIiiI', 'IIiiiI', '.iiii.'], dy: -1 },
+  // キリッと: 縦を詰めて切れ長に。まぶたの線を強く
+  sharp: { rows: ['KKKKKK', 'IWWIII', 'IIIIII', 'IIiiiI', '.iiii.'], dy: 1 },
+  // やさしげ: 外側（こめかみ側＝このテンプレートの左端）が少し下がる、たれ目気味の輪郭
+  gentle: { rows: ['..KKKK', '.KKKKK', '.IWWII', 'IIWWII', 'IIIIII', 'IIiiiI', '.iiii.'], dy: 0 },
+};
+
 // 目のテンプレート（左目。右目は中心線で左右反転）
 // K=まぶた線 I=瞳 i=瞳の下側 W=光 w=白目
 const EYE_D = {
-  open: ['.KKKK.', 'KKKKKK', 'IWWIII', 'IWWIII', 'IIIIII', 'IIiiiI', '.iiii.'],
   half: ['......', '......', 'KKKKKK', 'IWWIII', 'IIIIII', 'IIiiiI', '.iiii.'],
   up: ['......', '......', '......', '..KK..', '.K..K.', 'K....K', '......'],
   down: ['......', '......', '......', 'K....K', '.KKKK.', '......', '......'],
@@ -196,19 +214,21 @@ function drawFace(S, look, kind, skin, hair, bobPx) {
   const P0 = S.pad; // 横に広げた分のずれ
   const put = (x, y, rows, mirror) => S.stamp((mirror ? R - x - rows[0].length : x) + P0, y + bobPx, rows, map, mirror);
 
-  // 目
+  // 目（「開いた目」の形だけは顔立ち選択で変わる。ジムの極小サイズでは形の差は出さない）
+  const openShape = EYE_OPEN_SHAPES[look.faceShape] || EYE_OPEN_SHAPES.round;
   const eyeRows = (name) => {
     if (!detail) {
       const r = EYE_G[name];
       return fem && name === 'open' ? ['..KK', '.KII', '..II', '..ii'] : r.map((s) => (fem ? '.' : '') + s);
     }
-    const r = EYE_D[name];
+    const r = name === 'open' ? openShape.rows : EYE_D[name];
     return fem ? femEye(r, ['open', 'half', 'sparkle', 'shy'].includes(name)) : r;
   };
   const ex = detail ? (fem ? 82 : 83) : fem ? 40 : 41;
-  const ey = detail ? (fem ? 56 : 57) : 26;
-  put(ex, ey, eyeRows(E.eye), false);
-  put(ex, ey, eyeRows(E.eyeR || E.eye), true);
+  const ey0 = detail ? (fem ? 56 : 57) : 26;
+  const eyeY = (name) => ey0 + (detail && name === 'open' ? openShape.dy : 0);
+  put(ex, eyeY(E.eye), eyeRows(E.eye), false);
+  put(ex, eyeY(E.eyeR || E.eye), eyeRows(E.eyeR || E.eye), true);
 
   // 眉（目の近くに置き、外側（こめかみ側）を太く・内側（鼻側）を細く払う＝凛々しく見せる）
   let brow = detail ? (fem ? ['.BBBBB.', 'BB.....'] : ['BBBBBBB', 'BB.....']) : fem ? ['.BBB'] : ['BBB.'];
@@ -251,12 +271,15 @@ const darker = (ramp) => (c) => {
   return i > 1 ? ramp[i - 1] : c;
 };
 
-export function drawCharacter(look, kind = 'detail') {
+export function drawCharacter(look, kind = 'detail', opts = {}) {
   look = Object.assign({}, DEFAULT_LOOK, look);
   const res = kind === 'gym' ? 96 : 192;
   const detail = kind === 'detail';
   const g = geometry(look, kind);
-  const pose = (kind === 'gym' && POSE_DEF[look.pose]) || POSE_DEF.stand;
+  // ポーズはジムでは常に反映。成長・着せ替えでは、呼び出し側が posed:true を指定した時だけ反映する
+  // （他人の一覧カードでは常に立ち姿にして、肩幅を比べやすくする）
+  const applyPose = opts.posed ?? kind === 'gym';
+  const pose = (applyPose && POSE_DEF[look.pose]) || POSE_DEF.stand;
   const dropY = pose.drop || 0;
   // ひじ・手首の位置（ポーズごと）
   const armPts = [-1, 1].map((s) => {
@@ -618,11 +641,11 @@ export function drawCharacter(look, kind = 'detail') {
 }
 
 const cache = new Map();
-export function characterCanvas(look, kind = 'detail') {
-  const key = kind + JSON.stringify(look);
+export function characterCanvas(look, kind = 'detail', opts = {}) {
+  const key = kind + (opts.posed ? 'P' : '') + JSON.stringify(look);
   if (!cache.has(key)) {
     if (cache.size > 400) cache.clear();
-    cache.set(key, drawCharacter(look, kind).canvas);
+    cache.set(key, drawCharacter(look, kind, opts).canvas);
   }
   return cache.get(key);
 }

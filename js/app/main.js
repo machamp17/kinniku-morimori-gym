@@ -1,7 +1,7 @@
 // 筋肉モリモリジム ベータ（この端末に保存）。認証・クラウド保存は Phase 2。
 // 設定・見た目は 'kmg2.demo.*'、記録は store.js（'kmg2.data.v1'）。旧版の 'kmg.*' には触れない。
 
-import { characterCanvas, stageOf, shoulderStageFromExp, shoulderExpFor, SHOULDER_STEPS, DEFAULT_LOOK, FACES } from '../art/character.js';
+import { characterCanvas, stageOf, shoulderStageFromExp, shoulderExpFor, SHOULDER_STEPS, DEFAULT_LOOK, FACES, FACE_SHAPES, POSES } from '../art/character.js';
 import { itemsFor, itemCanvas, flameTier, flameCanvas, ITEM_PX, FLAME_PX } from '../art/effects.js';
 import { SKINS, HAIR_COLORS, HAIR_STYLES, CLOTH_COLORS, TOPS, BOTTOMS } from '../art/palette.js';
 import {
@@ -126,11 +126,11 @@ function fitSize(res, maxCss) {
   return (res * k) / dpr;
 }
 // css: 表示の高さ（CSS px）。肩が大きい時は横に広い絵になるので、幅は絵の縦横比に合わせる
-function charEl(look, kind = 'detail', { animate = true, label, fit, css } = {}) {
+function charEl(look, kind = 'detail', { animate = true, label, fit, css, posed } = {}) {
   const c = h('canvas', { class: 'px', role: 'img', 'aria-label': label || 'キャラクター' });
   const baseH = fit ? fitSize(kind === 'gym' ? 96 : 192, fit) : css || (kind === 'gym' ? 48 : 192);
   const draw = (frame) => {
-    const src = characterCanvas({ ...look, frame }, kind);
+    const src = characterCanvas({ ...look, frame }, kind, { posed });
     c.width = src.width;
     c.height = src.height;
     c.style.width = (baseH * src.width) / src.height + 'px';
@@ -1797,7 +1797,7 @@ function renderGrowth() {
   const tl = levelOf(total);
   const shoulderLv = levelOf(gr.exp.shoulder).lv;
   view.append(
-    h('div', { class: 'hero-char' }, h('div', { class: 'plate', 'aria-hidden': 'true' }), charEl(look, 'detail', { label: 'あなたのキャラクター' })),
+    h('div', { class: 'hero-char' }, h('div', { class: 'plate', 'aria-hidden': 'true' }), charEl(look, 'detail', { label: 'あなたのキャラクター', posed: true })),
     h('div', { class: 'name-row' }, h('h2', {}, state.profile.name || 'あなた'), h('span', { class: 'title-badge' }, titleName(state.profile.title))),
     h('div', { class: 'pad stack' },
       gr.preview ? h('p', { class: 'small', style: 'margin:0;text-align:center;color:var(--reward)' }, `見本の成長段階「${gr.name}」を表示中（設定で「実データ」に戻せます）`) : null,
@@ -1842,12 +1842,12 @@ function dressPanel(look, onChange, { titles = true, titleState } = {}) {
   const gr = growth();
   const unlockedBand = gr.days >= 7;
   function drawPreview() {
-    fill(preview, charEl({ ...look, stages: stagesFromExp(gr.exp) }, 'detail', { label: '着せ替えのプレビュー' }));
+    fill(preview, charEl({ ...look, stages: stagesFromExp(gr.exp) }, 'detail', { label: '着せ替えのプレビュー', posed: true }));
   }
   function set(k, v) { look[k] = v; onChange(); drawPreview(); drawPanel(); }
   const sw = (list, key, colorOf) => h('div', { class: 'swatches' }, ...list.map((c) => h('button', { class: 'sw', 'aria-pressed': String(look[key] === c.id), onclick: () => set(key, c.id) }, h('i', { style: `background:${colorOf(c)}` }), c.name)));
   function drawPanel() {
-    const T = [['hair', '髪'], ['face', '表情'], ['skin', '肌'], ['wear', 'ウェア']].concat(titles ? [['title', '称号']] : []);
+    const T = [['hair', '髪'], ['face', '顔'], ['pose', 'ポーズ'], ['skin', '肌'], ['wear', 'ウェア']].concat(titles ? [['title', '称号']] : []);
     fill(tabs, ...T.map(([k, n]) => h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; drawPanel(); } }, n)));
     fill(panel);
     if (tab === 'hair') {
@@ -1855,8 +1855,14 @@ function dressPanel(look, onChange, { titles = true, titleState } = {}) {
         h('div', { class: 'opt-grid' }, ...HAIR_STYLES.map((s) => h('button', { class: 'opt', 'aria-pressed': String(look.hairStyle === s.id), onclick: () => set('hairStyle', s.id) }, headThumb({ ...look, hairStyle: s.id }), s.name))),
         h('div', { class: 'dress-sub' }, '髪色'), sw(HAIR_COLORS, 'hairColor', (c) => c.ramp[3]));
     } else if (tab === 'face') {
-      panel.append(h('div', { class: 'dress-sub' }, '表情（ジムや成長画面でこの顔になります）'),
+      panel.append(h('div', { class: 'dress-sub' }, '顔立ち（目の形・大きさ）'),
+        h('div', { class: 'opt-grid' }, ...FACE_SHAPES.map((fs) => h('button', { class: 'opt', 'aria-pressed': String((look.faceShape || 'round') === fs.id), onclick: () => set('faceShape', fs.id) }, headThumb({ ...look, faceShape: fs.id }), fs.name))),
+        h('div', { class: 'dress-sub' }, '表情（ジムや成長画面でこの顔になります）'),
         h('div', { class: 'opt-grid' }, ...FACES.map((f) => h('button', { class: 'opt', 'aria-pressed': String((look.face || 'smile') === f.id), onclick: () => set('face', f.id) }, headThumb({ ...look, face: f.id }), f.name))));
+    } else if (tab === 'pose') {
+      panel.append(h('div', { class: 'dress-sub' }, 'ポーズ（成長・着せ替え画面だけに反映されます。共有ジムでは種目に応じたポーズになります）'),
+        h('div', { class: 'opt-grid' }, ...POSES.map((p) => h('button', { class: 'opt', 'aria-pressed': String((look.pose || 'stand') === p.id), onclick: () => set('pose', p.id) },
+          charEl({ ...look, pose: p.id, stages: stagesFromExp(gr.exp) }, 'detail', { label: p.name, posed: true, fit: 64 }), p.name))));
     } else if (tab === 'skin') {
       panel.append(h('div', { class: 'dress-sub' }, '肌色（すべて最初から選べます）'), sw(SKINS, 'skin', (c) => c.ramp[3]));
     } else if (tab === 'wear') {

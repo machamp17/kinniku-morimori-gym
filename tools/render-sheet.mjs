@@ -17,7 +17,7 @@ globalThis.document = {
   },
 };
 
-const { drawCharacter, DEFAULT_LOOK, FACES, POSES } = await import('../js/art/character.js');
+const { drawCharacter, DEFAULT_LOOK, FACES, POSES, FACE_SHAPES } = await import('../js/art/character.js');
 const P = await import('../js/art/palette.js');
 
 const MALE = { ...DEFAULT_LOOK, type: 'male', hairStyle: 'short', hairColor: 'darkbrown', skin: 'skin2', topColor: 'black', bottomColor: 'charcoal' };
@@ -45,11 +45,13 @@ const presets = {
     [MALE, FEMALE].flatMap((b) => P.HAIR_STYLES.map((h) => [{ ...b, hairStyle: h.id }, 'gym'])),
     [MALE, FEMALE].flatMap((b) => P.SKINS.map((s) => [{ ...b, skin: s.id }, 'gym'])),
   ),
+  faceshapes: () => [MALE, FEMALE].flatMap((b) => FACE_SHAPES.flatMap((fs) => ['smile', 'grin', 'wink', 'fight'].map((f) => [{ ...b, faceShape: fs.id, face: f }, 'detail']))),
+  growthposes: () => [MALE, FEMALE].flatMap((b) => POSES.map((p) => [{ ...b, pose: p.id, stages: { chest: 1, back: 1, shoulder: 10, arm: 1.5, leg: 1, abs: 1 } }, 'detail', { posed: true }])),
 };
 
 const [, , preset = 'faces', scaleArg = '2', out = 'sheet.png', colsArg] = process.argv;
 const scale = Number(scaleArg);
-const items = presets[preset]().map(([look, kind]) => drawCharacter(look, kind));
+const items = presets[preset]().map(([look, kind, opts]) => drawCharacter(look, kind, opts));
 const cols = Number(colsArg) || Math.min(items.length, 6);
 // CROP=x0,y0,x1,y1 （詳細192px基準の座標。ジムは半分にする）
 const crop = process.env.CROP ? process.env.CROP.split(',').map(Number) : null;
