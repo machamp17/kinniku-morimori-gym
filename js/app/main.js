@@ -613,10 +613,13 @@ function renderGym() {
     fill(cheerBtn, '応援 ', h('b', {}, String(cheers.length)), n ? h('i', {}, String(n)) : null);
   };
   let seenCheerIds = null; // 最初の読み込みでは通知しない（開いた時に古い分で鳴らさないため）
+  let cheerLoadSeq = 0; // 複数の読み込みが重なった時、後から返ってきた「古い結果」で上書きしないための通し番号
   async function loadCheers() {
     if (cheersOff || !cloudMode) return;
+    const seq = ++cheerLoadSeq;
     try {
       const next = (await cloud.myCheers()) || [];
+      if (seq !== cheerLoadSeq) return; // この間に、もっと新しい読み込みが先に終わっていた
       if (seenCheerIds) {
         const fresh = next.filter((c) => !seenCheerIds.has(c.id) && !c.read_at);
         // 新しく届いた応援: その場で知らせる（炎は次の更新で背後に上がる）
@@ -791,11 +794,14 @@ function renderGym() {
     const sh = openSheet({ title: 'もらった応援', body, expandable: false });
     sh.sheet.style.height = 'auto';
     sh.sheet.style.maxHeight = '80dvh';
-    const act = async (fn, msg, id) => {
+    // 非表示・ブロックはどれも取り消せる（すぐ元に戻せるトースト＋いつでも履歴からも戻せる）
+    const act = async (fn, msg, id, undo, undoLabel) => {
       try {
         await fn(id);
         cheers = cheers.filter((c) => c.id !== id);
-        toast(msg);
+        toast(msg, false, undo ? { label: undoLabel || '取り消す', fn: async () => {
+          try { await undo(id); await loadCheers(); draw(); refresh(); toast('元に戻しました'); } catch (e) { toast(e.message, true); }
+        } } : undefined);
         drawCheerBtn();
         draw();
         refresh();
@@ -808,12 +814,29 @@ function renderGym() {
         h('div', {}, c.text),
         h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
           c.visible ? h('button', { class: 'btn ghost small-btn', style: 'flex:1 1 100%', onclick: async () => {
-            try { await cloud.hideCheer(c.id); c.visible = false; toast('他の人には見えなくしました'); draw(); refresh(); } catch (e) { toast(e.message, true); }
+            // refresh() が裏で cheers を丸ごと差し替えることがあるので、
+            // 描き直す直前に「今の配列の中の該当カード」を探して書き換える（古い参照を掴まない）
+            try {
+              await cloud.hideCheer(c.id);
+              const cur = cheers.find((x) => x.id === c.id);
+              if (cur) cur.visible = false;
+              toast('他の人には見えなくしました', false, { label: '取り消す', fn: async () => {
+                try {
+                  await cloud.showCheer(c.id);
+                  const cur2 = cheers.find((x) => x.id === c.id);
+                  if (cur2) cur2.visible = true;
+                  draw();
+                  toast('元に戻しました');
+                } catch (e) { toast(e.message, true); }
+              } });
+              draw();
+              refresh();
+            } catch (e) { toast(e.message, true); }
           } }, '他の人には見せない') : null,
-          h('button', { class: 'btn ghost small-btn', style: 'flex:1', onclick: () => act(cloud.blockByCheer, '非表示にしました', c.id) }, 'この人を非表示'),
-          h('button', { class: 'btn ghost small-btn', style: 'flex:1', onclick: () => act(cloud.reportCheer, '通報しました。運営が確認します', c.id) }, '通報')))) 
+          h('button', { class: 'btn ghost small-btn', style: 'flex:1', onclick: () => act(cloud.blockByCheer, '非表示にしました', c.id, cloud.unblockByCheer) }, 'この人を非表示'),
+          h('button', { class: 'btn ghost small-btn', style: 'flex:1', onclick: () => act(cloud.reportCheer, '通報しました。運営が確認します', c.id, cloud.unblockByCheer, '非表示だけ取り消す') }, '通報'))))
         : [h('div', { class: 'card muted' }, 'まだ応援は届いていません。')]),
-        h('p', { class: 'small muted', style: 'margin:0' }, '7日分まで表示します。'));
+        h('p', { class: 'small muted', style: 'margin:0' }, '直近7日分。これまでもらった応援はぜんぶ「履歴」の「もらった応援」から見られます。'));
     }
     draw();
     if (unread()) {
@@ -1527,18 +1550,23 @@ let histTab = 'training';
 let histPeriod = '1m';
 let histMonth = null; // カレンダーで見ている月（YYYY-MM）
 let histEx = null; // 「伸び」で見ている種目
+let cheerHist = { rows: [], done: false, loading: false, missing: false }; // もらった応援の恒久履歴（画面を開くたびに読み直す）
 const md = (d) => d.slice(5).replace('-', '/');
 
 function renderHistory() {
   const box = h('div', { class: 'pad stack' });
   view.append(box);
+  cheerHist = { rows: [], done: false, loading: false, missing: false };
+  const cloudMode = cloud.enabled && !!cloud.user();
   function draw() {
     const [, , days] = PERIODS.find((x) => x[0] === histPeriod);
     const from = days ? store.ymd(new Date(Date.now() - (days - 1) * 86400e3)) : '0000-00-00';
     const to = today();
-    fill(box, 
-      h('div', { class: 'seg', role: 'tablist' }, ...[['training', '記録'], ['progress', '伸び'], ['weight', '体重'], ['kcal', 'カロリー'], ['pfc', 'PFC']].map(([k, n]) =>
+    fill(box,
+      h('div', { class: 'seg', role: 'tablist' }, ...[['training', '記録'], ['progress', '伸び'], ['weight', '体重'], ['kcal', 'カロリー'], ['pfc', 'PFC']]
+        .concat(cloudMode ? [['cheers', 'もらった応援']] : []).map(([k, n]) =>
         h('button', { role: 'tab', 'aria-selected': String(histTab === k), onclick: () => { histTab = k; draw(); } }, n))));
+    if (histTab === 'cheers') { cheerHistoryView(box, draw); return; }
     if (histTab === 'progress') { box.append(...progressView(draw)); return; }
     if (histTab === 'training') box.append(calendarCard(draw));
     box.append(
@@ -1550,6 +1578,50 @@ function renderHistory() {
   }
   draw();
   cleanup.push(() => {});
+}
+
+// もらった応援の恒久履歴（宝物。7日を過ぎても・相手を非表示にしていても残る。ここからいつでも元に戻せる）
+function cheerHistoryView(box, redraw) {
+  const list = h('div', { class: 'stack' });
+  const foot = h('div', {});
+  box.append(h('p', { class: 'small muted', style: 'margin:0 0 10px' }, 'これまでにもらった応援はぜんぶ残ります。非表示にしても・相手を非表示にしても、ここからいつでも元に戻せます。'), list, foot);
+  function drawList() {
+    fill(list, ...(cheerHist.rows.length ? cheerHist.rows.map((c) => h('div', { class: 'card stack', style: 'gap:6px' },
+      h('div', { class: 'small muted' }, `${c.from_name || 'トレーニー'}・${whenLabel(c.created_at)}`,
+        !c.visible ? h('span', { class: 'pill', style: 'margin-left:6px' }, 'ひみつ・非公開') : null,
+        c.blocked ? h('span', { class: 'pill', style: 'margin-left:6px' }, '非表示中') : null),
+      h('div', {}, c.text),
+      c.blocked || !c.visible ? h('div', { style: 'display:flex;gap:8px' },
+        c.blocked ? h('button', { class: 'btn ghost small-btn', style: 'flex:1', onclick: async () => {
+          try { await cloud.unblockByCheer(c.id); c.blocked = false; drawList(); toast('表示に戻しました'); } catch (e) { toast(e.message, true); }
+        } }, '表示に戻す') : null,
+        !c.visible ? h('button', { class: 'btn ghost small-btn', style: 'flex:1', onclick: async () => {
+          try { await cloud.showCheer(c.id); c.visible = true; drawList(); toast('公開に戻しました'); } catch (e) { toast(e.message, true); }
+        } }, '公開に戻す') : null) : null))
+      : cheerHist.loading ? [h('div', { class: 'card muted' }, '読み込み中…')]
+      : cheerHist.missing ? [h('div', { class: 'empty' }, h('b', {}, 'この機能はまだ使えません'))]
+      : [h('div', { class: 'empty' }, h('b', {}, 'まだ応援は届いていません'), '共有ジムで誰かから応援をもらうと、ここに残ります。')]));
+    fill(foot, cheerHist.done || !cheerHist.rows.length ? null
+      : h('button', { class: 'btn block', disabled: cheerHist.loading, onclick: loadMore }, cheerHist.loading ? '読み込み中…' : 'もっと見る'));
+  }
+  async function loadMore() {
+    cheerHist.loading = true;
+    drawList();
+    try {
+      const before = cheerHist.rows.length ? cheerHist.rows[cheerHist.rows.length - 1].created_at : undefined;
+      const rows = (await cloud.cheerHistory(before)) || [];
+      if (rows.length < 60) cheerHist.done = true;
+      cheerHist.rows = cheerHist.rows.concat(rows);
+    } catch (e) {
+      cheerHist.done = true;
+      if (e.missing) cheerHist.missing = true;
+      else toast(e.message, true);
+    }
+    cheerHist.loading = false;
+    drawList();
+  }
+  if (!cheerHist.rows.length && !cheerHist.done) loadMore();
+  else drawList();
 }
 
 // 月のカレンダー。やった日に部位の色の印。押すとその日の記録

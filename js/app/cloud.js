@@ -170,7 +170,7 @@ const cheerJp = (e) => {
   if (/too_many_to_one/.test(m)) return '同じ人には1日3件までです';
   if (/rate_limited/.test(m)) return '送りすぎです。少し時間をおいてください';
   if (/own_record/.test(m)) return '自分には送れません';
-  if (/not_available/.test(m)) return 'この人にはいま送れません（表示期限が過ぎたか、非表示にしています）';
+  if (/not_available/.test(m)) return 'いまはできません（表示期限が過ぎたか、対象が見つかりません）';
   return jp(e);
 };
 const missing = (e) => /Could not find the function|PGRST202/i.test(e.message || '');
@@ -185,10 +185,14 @@ export const sendCheer = (workoutId, text, secret = false) =>
   cheerRpc('send_cheer', secret ? { p_workout: workoutId, p_text: text, p_secret: true } : { p_workout: workoutId, p_text: text });
 export const cheersFor = (workoutId) => cheerRpc('cheers_for', { p_workout: workoutId });
 export const hideCheer = (id) => cheerRpc('hide_cheer', { p_cheer: id });
+export const showCheer = (id) => cheerRpc('show_cheer', { p_cheer: id });
 export const myCheers = () => cheerRpc('my_cheers');
 export const markCheersRead = () => cheerRpc('mark_cheers_read');
 export const blockByCheer = (id) => cheerRpc('block_by_cheer', { p_cheer: id });
+export const unblockByCheer = (id) => cheerRpc('unblock_by_cheer', { p_cheer: id });
 export const reportCheer = (id) => cheerRpc('report_cheer', { p_cheer: id });
+// もらった応援の恒久履歴（宝物。7日を過ぎても・相手を非表示にしていても残る）
+export const cheerHistory = (before) => cheerRpc('cheer_history', before ? { p_before: before } : undefined);
 
 /* ---------- 運営メニュー（管理者だけ。管理者でなければ空か forbidden） ---------- */
 let adminFlag = null; // 1セッション1回だけ聞く

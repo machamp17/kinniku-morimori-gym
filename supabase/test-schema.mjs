@@ -219,6 +219,43 @@ ok('応援を通報すると運営に届き、送り主が非表示になる',
 ok('非表示にした人からの応援は一覧から消える', (await as(B, `select * from public.my_cheers()`)).rows.length === 0);
 ok('非表示にした相手には送れない', /not_available/.test((await fails(A, `select public.send_cheer($1, 'やあ')`, [bLatest])) || ''));
 ok('ジムに出ていない記録には送れない', /not_available/.test((await fails(B, `select public.send_cheer($1, 'やあ')`, ['00000000-0000-0000-0000-0000000000ff'])) || ''));
+
+// 「この人を非表示」は取り消せる（通報による自動ブロックも含めて）
+await as(B, `select public.unblock_by_cheer($1)`, [cid]);
+ok('非表示(ブロック)は取り消せる', (await db.query(`select count(*)::int n from public.blocks where user_id = $1 and blocked_user = $2`, [B, A])).rows[0].n === 0);
+ok('取り消すと、もらった応援の一覧に戻ってくる', (await as(B, `select * from public.my_cheers()`)).rows.some((x) => x.id === cid));
+ok('自分あてでない応援からは取り消せない', /not_available/.test((await fails(C, `select public.unblock_by_cheer($1)`, [cid])) || ''));
+
+// 「他の人には見せない」も取り消せる
+await as(B, `select public.hide_cheer($1)`, [cid]);
+ok('hide_cheer で非公開にできる', (await db.query(`select visible from public.cheers where id = $1`, [cid])).rows[0].visible === false);
+await as(C, `select public.hide_cheer($1)`, [cid]);
+ok('他人の応援は hide_cheer できない（無視される）', (await db.query(`select visible from public.cheers where id = $1`, [cid])).rows[0].visible === false);
+await as(B, `select public.show_cheer($1)`, [cid]);
+ok('show_cheer で公開に戻せる', (await db.query(`select visible from public.cheers where id = $1`, [cid])).rows[0].visible === true);
+await as(B, `select public.hide_cheer($1)`, [cid]); // 次の確認のため、もう一度非公開に
+await as(C, `select public.show_cheer($1)`, [cid]); // Cはこの応援の受取人ではないので無視されるはず
+ok('他人は show_cheer もできない（無視される）', (await db.query(`select visible from public.cheers where id = $1`, [cid])).rows[0].visible === false);
+await as(B, `select public.show_cheer($1)`, [cid]); // 後続の確認のため公開に戻す
+
+// もらった応援は宝物。7日を過ぎても・相手を非表示にしていても、自分の履歴からは消えない
+await db.query(`insert into public.cheers (from_user, to_user, text, visible, created_at) values ($1, $2, '10日前の応援', true, now() - interval '10 days')`, [A, B]);
+let hist = await as(B, `select * from public.cheer_history()`);
+ok('7日を過ぎても履歴には残る（もらった応援は宝物）', hist.rows.some((x) => x.text === '10日前の応援'));
+ok('履歴には今ブロック中かが分かる（まだブロックしていない）', hist.rows.find((x) => x.text === '10日前の応援').blocked === false);
+await as(B, `select public.block_by_cheer($1)`, [cid]);
+hist = await as(B, `select * from public.cheer_history()`);
+ok('相手を非表示にしても、履歴からは消えない', hist.rows.some((x) => x.text === '10日前の応援'));
+ok('ただし blocked フラグが立つ', hist.rows.find((x) => x.text === '10日前の応援').blocked === true);
+await as(B, `select public.unblock_by_cheer($1)`, [cid]);
+ok('他人の履歴は見られない', !(await as(C, `select * from public.cheer_history()`)).rows.some((x) => x.text === '10日前の応援'));
+ok('未ログインは履歴を見られない', !!(await fails(null, `select * from public.cheer_history()`)));
+const page1 = hist.rows;
+ok('一度に返すのは60件まで', page1.length <= 60);
+const oldest = page1[page1.length - 1].created_at;
+const page2 = await as(B, `select * from public.cheer_history($1)`, [oldest]);
+ok('p_before を渡すと、それより前だけを追加で取れる（もっと見る）', page2.rows.every((x) => new Date(x.created_at) < new Date(oldest)));
+
 await db.exec(`delete from public.blocks; delete from public.cheers; delete from public.reports where reason like '応援メッセージ:%';`);
 ok('準備: 応援の試験あと片付け', !!aLatest);
 

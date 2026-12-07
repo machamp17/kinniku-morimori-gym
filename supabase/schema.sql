@@ -455,12 +455,18 @@ language sql stable security definer set search_path = '' as $$
   limit 20
 $$;
 
--- もらった本人が、その応援を他の人には見せないようにする（本人には残る）
+-- もらった本人が、その応援を他の人には見せないようにする（本人には残る）／見せるに戻す
 create or replace function public.hide_cheer (p_cheer uuid)
 returns void language plpgsql security definer set search_path = '' as $$
 begin
   if auth.uid () is null then raise exception 'login_required'; end if;
   update public.cheers set visible = false where id = p_cheer and to_user = auth.uid ();
+end $$;
+create or replace function public.show_cheer (p_cheer uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid () is null then raise exception 'login_required'; end if;
+  update public.cheers set visible = true where id = p_cheer and to_user = auth.uid ();
 end $$;
 
 -- 応援メッセージから送り主を非表示にする / 通報する
@@ -473,6 +479,34 @@ begin
   if sender is null or sender = auth.uid () then raise exception 'not_available'; end if;
   insert into public.blocks (user_id, blocked_user) values (auth.uid (), sender) on conflict do nothing;
 end $$;
+
+-- 「この人を非表示」の取り消し。相手の内部IDは渡させず、もらった応援のidから運営同様サーバー側で引く
+create or replace function public.unblock_by_cheer (p_cheer uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare sender uuid;
+begin
+  if auth.uid () is null then raise exception 'login_required'; end if;
+  select from_user into sender from public.cheers where id = p_cheer and to_user = auth.uid ();
+  if sender is null then raise exception 'not_available'; end if;
+  delete from public.blocks where user_id = auth.uid () and blocked_user = sender;
+end $$;
+
+-- もらった応援は宝物なので、消えない・ずっとさかのぼれる履歴（非表示・ブロック中でも本人には出す）
+-- p_before を渡すと、それより前の分を追加で返す（もっと見る）
+create or replace function public.cheer_history (p_before timestamptz default null)
+returns table (id uuid, text text, created_at timestamptz, from_name text, visible boolean, blocked boolean)
+language sql stable security definer set search_path = '' as $$
+  select c.id, c.text, c.created_at,
+    case when p.show_name then p.display_name else 'トレーニー' end,
+    c.visible,
+    exists (select 1 from public.blocks b where b.user_id = auth.uid () and b.blocked_user = c.from_user)
+  from public.cheers c
+  join public.profiles p on p.user_id = c.from_user
+  where auth.uid () is not null and c.to_user = auth.uid ()
+    and (p_before is null or c.created_at < p_before)
+  order by c.created_at desc
+  limit 60
+$$;
 
 create or replace function public.report_cheer (p_cheer uuid)
 returns void language plpgsql security definer set search_path = '' as $$
@@ -603,18 +637,24 @@ grant execute on function public.report_workout (uuid, text) to authenticated;
 -- 応援メッセージ
 revoke all on function public.cheers_for (uuid) from public, anon;
 revoke all on function public.hide_cheer (uuid) from public, anon;
+revoke all on function public.show_cheer (uuid) from public, anon;
 grant execute on function public.cheers_for (uuid) to authenticated;
 grant execute on function public.hide_cheer (uuid) to authenticated;
+grant execute on function public.show_cheer (uuid) to authenticated;
 revoke all on function public.send_cheer (uuid, text, boolean) from public, anon;
 revoke all on function public.my_cheers () from public, anon;
 revoke all on function public.mark_cheers_read () from public, anon;
 revoke all on function public.block_by_cheer (uuid) from public, anon;
+revoke all on function public.unblock_by_cheer (uuid) from public, anon;
 revoke all on function public.report_cheer (uuid) from public, anon;
+revoke all on function public.cheer_history (timestamptz) from public, anon;
 grant execute on function public.send_cheer (uuid, text, boolean) to authenticated;
 grant execute on function public.my_cheers () to authenticated;
 grant execute on function public.mark_cheers_read () to authenticated;
 grant execute on function public.block_by_cheer (uuid) to authenticated;
+grant execute on function public.unblock_by_cheer (uuid) to authenticated;
 grant execute on function public.report_cheer (uuid) to authenticated;
+grant execute on function public.cheer_history (timestamptz) to authenticated;
 
 -- 運営メニュー（中で管理者かどうかを見ている）
 revoke all on function public.is_admin () from public, anon;
