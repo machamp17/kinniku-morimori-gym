@@ -169,6 +169,8 @@ function itemsEl(sent) {
     const c = h('canvas', { class: 'px', width: src.width, height: src.height });
     c.style.width = src.width * FX_PX + 'px';
     c.style.height = src.height * FX_PX + 'px';
+    c.style.left = `calc(50% + ${it.x - (src.width * FX_PX) / 2}px)`;
+    c.style.bottom = it.y + 'px';
     const ctx = c.getContext('2d');
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(src, 0, 0);

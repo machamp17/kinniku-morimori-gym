@@ -1,5 +1,5 @@
 // ジム画面の演出ドット絵（応援）。
-//   足元のアイテム: 24時間に応援を送った「人数」で増える（おにぎり → 骨つき肉）
+//   足元のアイテム: 24時間に応援を送った「人数」で増える（1人につき1個、おにぎりと肉。最大10個）
 //   背後の炎      : 24時間に応援をもらった「人数」で大きくなる
 // 小さく表示しても何か分かるよう、輪郭は濃く・形は単純にしてある。
 
@@ -43,12 +43,21 @@ const SPRITES = {
     '.KKKKKKKK.',
   ],
 };
-// 送った人数 → 置かれるもの（人数が増えるほど豪華に、すでにあるものは残る）
+// 送った人数 → 足元に置かれるもの。1人につき1個、おにぎりと肉が交互に積まれていく（最大10個）
 export const ITEM_STEPS = [
-  { min: 1, id: 'onigiri', name: 'おにぎり' },
-  { min: 3, id: 'meat', name: '骨つき肉' },
+  { id: 'onigiri', name: 'おにぎり' },
+  { id: 'meat', name: '骨つき肉' },
 ];
-export const itemsFor = (sent) => ITEM_STEPS.filter((s) => (sent || 0) >= s.min);
+export const ITEM_MAX = 10;
+// 置き場所（右側。x = 体の中心から品の中心まで、y = 足元からの高さ。CSS px）。左側は左右反転
+const SPOTS = [[20, 1], [32, 3], [25, 13], [37, 14], [29, 24]];
+export function itemsFor(sent) {
+  const n = Math.min(ITEM_MAX, Math.max(0, sent | 0));
+  return Array.from({ length: n }, (_, i) => {
+    const [x, y] = SPOTS[Math.floor(i / 2)];
+    return { ...ITEM_STEPS[(i + Math.floor(i / 2)) % 2], x: i % 2 ? -x : x, y }; // 右・左の順。両側とも種類がまざる
+  }).sort((p, q) => q.y - p.y); // 奥（上）から描いて、手前を重ねる
+}
 
 export function itemCanvas(id) {
   const rows = SPRITES[id];
