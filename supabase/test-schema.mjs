@@ -136,6 +136,43 @@ ok('別の日の記録は混ざらない', !!bRow && !bRow.entries.some((e) => e
 r = await as(A, `select * from public.gym_now()`);
 ok('内容を非公開にしている人の分は返さない', r.rows.find((x) => x.is_me)?.entries === null);
 
+// 応援メッセージ
+const bLatest = (await as(B, `select * from public.gym_now()`)).rows.find((x) => x.is_me)?.workout_id;
+const aLatest = (await as(A, `select * from public.gym_now()`)).rows.find((x) => x.is_me)?.workout_id;
+await db.query(`delete from public.blocks`); // 前の試験の非表示を戻す
+ok('ジムに出ている人へ応援を送れる', (await fails(A, `select public.send_cheer($1, '今日も頑張ってるね、ナイス')`, [bLatest])) === null);
+r = await as(B, `select * from public.my_cheers()`);
+ok('送られた人に届く', r.rows.length === 1 && r.rows[0].text === '今日も頑張ってるね、ナイス', `rows=${r.rows.length}`);
+ok('名前を公開していない送り主は「トレーニー」', r.rows[0].from_name === 'トレーニー', r.rows[0].from_name);
+ok('送った本人には自分あての応援は無い', (await as(A, `select * from public.my_cheers()`)).rows.length === 0);
+ok('自分には送れない', /own_record/.test((await fails(B, `select public.send_cheer($1, 'ナイス')`, [bLatest])) || ''));
+ok('30文字を超えると送れない', /too_long/.test((await fails(A, `select public.send_cheer($1, $2)`, [bLatest, 'あ'.repeat(31)])) || ''));
+ok('空は送れない', /empty_text/.test((await fails(A, `select public.send_cheer($1, '   ')`, [bLatest])) || ''));
+ok('卑猥な言葉は送れない', /ng_word/.test((await fails(A, `select public.send_cheer($1, 'ちんこ')`, [bLatest])) || ''));
+ok('URL は送れない', /contact_info/.test((await fails(A, `select public.send_cheer($1, '続きは https://kintore.jp')`, [bLatest])) || ''));
+ok('アカウント名は送れない', /contact_info/.test((await fails(A, `select public.send_cheer($1, 'インスタ @kin_trainee まで')`, [bLatest])) || ''));
+ok('電話番号らしき数字は送れない', /contact_info/.test((await fails(A, `select public.send_cheer($1, '090-1234-5678')`, [bLatest])) || ''));
+ok('ふつうの数字は送れる（100kg10回）', (await fails(A, `select public.send_cheer($1, '100kg10回すごい')`, [bLatest])) === null);
+await as(A, `select public.send_cheer($1, 'その調子')`, [bLatest]);
+ok('同じ相手に24時間で4件目は送れない', /too_many_to_one/.test((await fails(A, `select public.send_cheer($1, 'もう一回')`, [bLatest])) || ''));
+ok('応援の表へ直接は書けない', !!(await fails(A, `insert into public.cheers (to_user, text) values ($1, 'x')`, [B])));
+ok('他人あての応援は読めない', (await as(A, `select * from public.cheers`).catch(() => ({ rows: [] }))).rows.length === 0);
+r = await as(B, `select * from public.my_cheers()`);
+ok('未読のうちは read_at が空', r.rows.every((x) => x.read_at === null));
+await as(B, `select public.mark_cheers_read()`);
+ok('既読にできる', (await as(B, `select * from public.my_cheers()`)).rows.every((x) => x.read_at !== null));
+// 非表示・通報
+const cid = r.rows[0].id;
+await as(B, `select public.report_cheer($1)`, [cid]);
+ok('応援を通報すると運営に届き、送り主が非表示になる',
+  (await db.query(`select count(*)::int n from public.reports where reason like '応援メッセージ:%'`)).rows[0].n === 1
+  && (await db.query(`select count(*)::int n from public.blocks where user_id = $1 and blocked_user = $2`, [B, A])).rows[0].n === 1);
+ok('非表示にした人からの応援は一覧から消える', (await as(B, `select * from public.my_cheers()`)).rows.length === 0);
+ok('非表示にした相手には送れない', /not_available/.test((await fails(A, `select public.send_cheer($1, 'やあ')`, [bLatest])) || ''));
+ok('ジムに出ていない記録には送れない', /not_available/.test((await fails(B, `select public.send_cheer($1, 'やあ')`, ['00000000-0000-0000-0000-0000000000ff'])) || ''));
+await db.exec(`delete from public.blocks; delete from public.cheers; delete from public.reports where reason like '応援メッセージ:%';`);
+ok('準備: 応援の試験あと片付け', !!aLatest);
+
 // 使ってほしくない言葉
 await db.query(`update public.profiles set suspended = false where user_id = $1`, [A]);
 const badIns = (uid, text) => fails(uid, `insert into public.workouts (id, record_date, entries, public_comment) values (gen_random_uuid(), $1, '[]', $2)`, [today, text]);

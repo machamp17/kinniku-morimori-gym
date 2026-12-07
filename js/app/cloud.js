@@ -2,7 +2,7 @@
 // 私用データは本人の行だけ（RLS）。共有ジムは gym_now() が公開してよい列だけを返す。
 
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { NG_MESSAGE } from './ngwords.js';
+import { NG_MESSAGE, CONTACT_MESSAGE } from './ngwords.js';
 
 export const enabled = !!(SUPABASE_URL && SUPABASE_KEY);
 const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.116.0/+esm';
@@ -157,6 +157,34 @@ export async function report(workoutId, reason) {
   const { error } = await client.rpc('report_workout', { p_workout: workoutId, p_reason: reason || '' });
   if (error) throw new Error(/rate_limited/.test(error.message) ? '通報が多すぎます。時間をおいてください' : jp(error));
 }
+
+/* ---------- 応援メッセージ ----------
+ * サーバーにまだ関数が入っていない時（SQL 未実行）は missing を立てて、画面側で黙って隠す */
+const cheerJp = (e) => {
+  const m = e.message || '';
+  if (/Could not find the function|PGRST202|does not exist/i.test(m)) return 'この機能はまだサーバーに入っていません';
+  if (/ng_word/.test(m)) return NG_MESSAGE;
+  if (/contact_info/.test(m)) return CONTACT_MESSAGE;
+  if (/too_long/.test(m)) return '30文字までです';
+  if (/empty_text/.test(m)) return 'メッセージを入力してください';
+  if (/too_many_to_one/.test(m)) return '同じ人には1日3件までです';
+  if (/rate_limited/.test(m)) return '送りすぎです。少し時間をおいてください';
+  if (/own_record/.test(m)) return '自分には送れません';
+  if (/not_available/.test(m)) return 'この人にはいま送れません（表示期限が過ぎたか、非表示にしています）';
+  return jp(e);
+};
+const missing = (e) => /Could not find the function|PGRST202/i.test(e.message || '');
+const cheerRpc = async (fn, args) => {
+  need();
+  const { data, error } = await client.rpc(fn, args);
+  if (error) { const err = new Error(cheerJp(error)); err.missing = missing(error); throw err; }
+  return data;
+};
+export const sendCheer = (workoutId, text) => cheerRpc('send_cheer', { p_workout: workoutId, p_text: text });
+export const myCheers = () => cheerRpc('my_cheers');
+export const markCheersRead = () => cheerRpc('mark_cheers_read');
+export const blockByCheer = (id) => cheerRpc('block_by_cheer', { p_cheer: id });
+export const reportCheer = (id) => cheerRpc('report_cheer', { p_cheer: id });
 
 /* ---------- 運営メニュー（管理者だけ。管理者でなければ空か forbidden） ---------- */
 let adminFlag = null; // 1セッション1回だけ聞く

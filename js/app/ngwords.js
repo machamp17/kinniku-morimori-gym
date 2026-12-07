@@ -34,3 +34,14 @@ export function findNgWord(text) {
 }
 
 export const NG_MESSAGE = 'その言葉は使えません。ほかの言い方にしてください';
+
+// 連絡先らしきもの（リンク・アカウント名・6桁以上続く数字）。応援メッセージで使う。
+// サーバーの public.has_contact_info と同じ考え方
+export function findContactInfo(text) {
+  const t = String(text == null ? '' : text).normalize('NFKC').toLowerCase();
+  if (/(https?:\/\/|www\.|\.com|\.net|\.jp|@|line\.me|t\.me)/.test(t)) return 'link';
+  if (/[0-9]{6}/.test(t.replace(/[^0-9]/g, ''))) return 'number';
+  return null;
+}
+
+export const CONTACT_MESSAGE = 'リンクや連絡先は送れません（番号・IDも含みます）';

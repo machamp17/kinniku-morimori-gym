@@ -82,6 +82,23 @@ create table if not exists public.reports (
 );
 
 /* ------------------------------------------------------------
+ * 応援メッセージ（30文字。ジムに出ている人へ送る）
+ * 相手の内部IDは知らなくてよい（ジムに出ている記録を指して送る）。
+ * 連絡先らしきもの・使ってほしくない言葉は送れない。
+ * ------------------------------------------------------------ */
+create table if not exists public.cheers (
+  id uuid primary key default gen_random_uuid (),
+  from_user uuid not null default auth.uid () references auth.users (id) on delete cascade,
+  to_user uuid not null references auth.users (id) on delete cascade,
+  workout_id uuid references public.workouts (id) on delete set null,
+  text text not null check (char_length(text) between 1 and 30),
+  created_at timestamptz not null default now(),
+  read_at timestamptz
+);
+create index if not exists cheers_to_user on public.cheers (to_user, created_at desc);
+alter table public.cheers enable row level security; -- 関数経由だけ
+
+/* ------------------------------------------------------------
  * 使ってほしくない言葉（運営が足し引きできる）
  * 伏せ字・全角・カタカナ・大文字をそろえてから、含まれていたら書き込みを断る。
  * 一覧そのものは誰にも読ませない（避けかたを調べられないように）。
@@ -99,6 +116,13 @@ language sql immutable set search_path = '' as $$
     regexp_replace(lower(normalize(coalesce(t, ''), nfkc)), '[[:space:][:punct:]]', '', 'g'),
     'ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴ',
     'ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをんゔ')
+$$;
+
+-- 連絡先らしきもの（URL・アカウント名・6桁以上続く数字）を見つける
+create or replace function public.has_contact_info (t text) returns boolean
+language sql immutable set search_path = '' as $$
+  select lower(normalize(coalesce(t, ''), nfkc)) ~ '(https?://|www\.|\.com|\.net|\.jp|@|line\.me|t\.me)'
+      or regexp_replace(normalize(coalesce(t, ''), nfkc), '[^0-9]', '', 'g') ~ '[0-9]{6}'
 $$;
 
 create or replace function public.has_ng_word (t text) returns boolean
@@ -325,6 +349,93 @@ begin
   insert into public.blocks (user_id, blocked_user) values (auth.uid (), owner) on conflict do nothing;
 end $$;
 
+/* ------------------------------------------------------------
+ * 応援メッセージを送る / 受け取る
+ * 送れる相手: いまジムに出ている人（24時間以内・公開中）。自分には送れない。
+ * お互いに非表示にしていないこと。連絡先・使ってほしくない言葉は断る。
+ * 送りすぎ防止: 1時間に30件まで、同じ相手には24時間に3件まで。
+ * ------------------------------------------------------------ */
+create or replace function public.send_cheer (p_workout uuid, p_text text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  owner uuid;
+  msg text;
+begin
+  if auth.uid () is null then raise exception 'login_required'; end if;
+  msg := btrim(coalesce(p_text, ''));
+  if char_length(msg) = 0 then raise exception 'empty_text'; end if;
+  if char_length(msg) > 30 then raise exception 'too_long'; end if;
+  if public.has_ng_word (msg) then raise exception 'ng_word'; end if;
+  if public.has_contact_info (msg) then raise exception 'contact_info'; end if;
+  if (select count(*) from public.cheers where from_user = auth.uid () and created_at > now() - interval '1 hour') >= 30 then
+    raise exception 'rate_limited';
+  end if;
+  -- 送り先は「いまジムに出ている記録」から決める
+  select w.user_id into owner
+  from public.workouts w
+  join public.profiles p on p.user_id = w.user_id
+  where w.id = p_workout and w.deleted_at is null and p.join_gym and not p.suspended
+    and w.first_completed_at > now() - interval '24 hours';
+  if owner is null then raise exception 'not_available'; end if;
+  if owner = auth.uid () then raise exception 'own_record'; end if;
+  if exists (select 1 from public.blocks b
+             where (b.user_id = auth.uid () and b.blocked_user = owner)
+                or (b.user_id = owner and b.blocked_user = auth.uid ())) then
+    raise exception 'not_available';
+  end if;
+  if (select count(*) from public.cheers where from_user = auth.uid () and to_user = owner and created_at > now() - interval '24 hours') >= 3 then
+    raise exception 'too_many_to_one';
+  end if;
+  insert into public.cheers (from_user, to_user, workout_id, text) values (auth.uid (), owner, p_workout, msg);
+end $$;
+
+-- 自分あての応援（7日分）。送り主は名前を公開している人だけ名前を出す
+drop function if exists public.my_cheers ();
+create or replace function public.my_cheers ()
+returns table (id uuid, text text, created_at timestamptz, read_at timestamptz, from_name text, from_look jsonb)
+language sql stable security definer set search_path = '' as $$
+  select c.id, c.text, c.created_at, c.read_at,
+    case when p.show_name then p.display_name else 'トレーニー' end,
+    p.look
+  from public.cheers c
+  join public.profiles p on p.user_id = c.from_user
+  where c.to_user = auth.uid ()
+    and c.created_at > now() - interval '7 days'
+    and not exists (select 1 from public.blocks b where b.user_id = auth.uid () and b.blocked_user = c.from_user)
+  order by c.created_at desc
+  limit 50
+$$;
+
+create or replace function public.mark_cheers_read ()
+returns void language sql security definer set search_path = '' as $$
+  update public.cheers set read_at = now() where to_user = auth.uid () and read_at is null
+$$;
+
+-- 応援メッセージから送り主を非表示にする / 通報する
+create or replace function public.block_by_cheer (p_cheer uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare sender uuid;
+begin
+  if auth.uid () is null then raise exception 'login_required'; end if;
+  select from_user into sender from public.cheers where id = p_cheer and to_user = auth.uid ();
+  if sender is null or sender = auth.uid () then raise exception 'not_available'; end if;
+  insert into public.blocks (user_id, blocked_user) values (auth.uid (), sender) on conflict do nothing;
+end $$;
+
+create or replace function public.report_cheer (p_cheer uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare sender uuid; msg text;
+begin
+  if auth.uid () is null then raise exception 'login_required'; end if;
+  if (select count(*) from public.reports where reporter = auth.uid () and created_at > now() - interval '1 hour') >= 10 then
+    raise exception 'rate_limited';
+  end if;
+  select from_user, text into sender, msg from public.cheers where id = p_cheer and to_user = auth.uid ();
+  if sender is null or sender = auth.uid () then raise exception 'not_available'; end if;
+  insert into public.reports (reporter, target_user, reason) values (auth.uid (), sender, left('応援メッセージ: ' || msg, 200));
+  insert into public.blocks (user_id, blocked_user) values (auth.uid (), sender) on conflict do nothing;
+end $$;
+
 -- 通報: 運営確認キューへ。1時間に10件まで
 create or replace function public.report_workout (p_workout uuid, p_reason text)
 returns void language plpgsql security definer set search_path = '' as $$
@@ -436,6 +547,18 @@ grant execute on function public.gym_now () to authenticated;
 grant execute on function public.toggle_nice (uuid) to authenticated;
 grant execute on function public.block_by_workout (uuid) to authenticated;
 grant execute on function public.report_workout (uuid, text) to authenticated;
+
+-- 応援メッセージ
+revoke all on function public.send_cheer (uuid, text) from public, anon;
+revoke all on function public.my_cheers () from public, anon;
+revoke all on function public.mark_cheers_read () from public, anon;
+revoke all on function public.block_by_cheer (uuid) from public, anon;
+revoke all on function public.report_cheer (uuid) from public, anon;
+grant execute on function public.send_cheer (uuid, text) to authenticated;
+grant execute on function public.my_cheers () to authenticated;
+grant execute on function public.mark_cheers_read () to authenticated;
+grant execute on function public.block_by_cheer (uuid) to authenticated;
+grant execute on function public.report_cheer (uuid) to authenticated;
 
 -- 運営メニュー（中で管理者かどうかを見ている）
 revoke all on function public.is_admin () from public, anon;

@@ -153,6 +153,15 @@ canvas.px { image-rendering: pixelated; image-rendering: crisp-edges; display: b
 /* ---------- ジム ---------- */
 .gym-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; }
 .gym-head b { font-size: 16px; }
+/* もらった応援の数（新着は丸数字） */
+.cheer-badge {
+  flex: none; min-height: 32px; padding: 0 10px; border-radius: 16px;
+  background: var(--surface); border: 1px solid var(--border); color: var(--text);
+  font-size: 13px; display: inline-flex; align-items: center; gap: 4px;
+}
+.cheer-badge i { font-style: normal; background: var(--accent); color: var(--accent-ink); font-weight: 700; border-radius: 9px; padding: 0 6px; font-size: 12px; }
+.new-dot { margin-left: 6px; color: var(--accent-ink); background: var(--accent); border-radius: 8px; padding: 0 6px; font-size: 11px; }
+.btn.small-btn { min-height: 38px; font-size: 14px; }
 .gym-head .count { font-size: 13px; color: var(--sub); }
 .gym-head .count strong { color: var(--accent); font-size: 18px; }
 .gym-stage { position: relative; width: 100%; aspect-ratio: 768 / 1152; background: #1c1f23 url(../assets/gym-bg.webp) center top / 100% auto no-repeat; overflow: hidden; }
