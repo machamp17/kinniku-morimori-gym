@@ -82,7 +82,7 @@ create table if not exists public.reports (
 );
 
 /* ------------------------------------------------------------
- * 応援メッセージ（30文字。ジムに出ている人へ送る）
+ * 応援メッセージ（50文字。ジムに出ている人へ送る。相手のシートでみんなにも見える）
  * 相手の内部IDは知らなくてよい（ジムに出ている記録を指して送る）。
  * 連絡先らしきもの・使ってほしくない言葉は送れない。
  * ------------------------------------------------------------ */
@@ -91,10 +91,15 @@ create table if not exists public.cheers (
   from_user uuid not null default auth.uid () references auth.users (id) on delete cascade,
   to_user uuid not null references auth.users (id) on delete cascade,
   workout_id uuid references public.workouts (id) on delete set null,
-  text text not null check (char_length(text) between 1 and 30),
+  text text not null check (char_length(text) between 1 and 50),
   created_at timestamptz not null default now(),
   read_at timestamptz
 );
+-- 以前の版（30文字まで）で作った表にも効かせる
+alter table public.cheers drop constraint if exists cheers_text_check;
+alter table public.cheers add constraint cheers_text_check check (char_length(text) between 1 and 50);
+-- 相手のシートで他の人にも見せる応援か。これまでに送られた分（本人にだけ届く前提）は false のまま
+alter table public.cheers add column if not exists visible boolean not null default false;
 create index if not exists cheers_to_user on public.cheers (to_user, created_at desc);
 alter table public.cheers enable row level security; -- 関数経由だけ
 
@@ -269,10 +274,13 @@ using (user_id = (select auth.uid ())) with check (user_id = (select auth.uid ()
  *       記録日が保存時の相手の日付で当日か前日 / 削除されていない / 自分が非表示にしていない
  * 体重・カロリー・メール・内部IDは返さない。名前・内容はそれぞれ公開ONの時だけ。
  * ------------------------------------------------------------ */
+-- 返す列が増えるので、いったん作り直す（古い画面は増えた列を読まないだけで困らない）
+drop function if exists public.gym_now ();
 create or replace function public.gym_now ()
 returns table (
   workout_id uuid, is_me boolean, display_name text, title_id text, look jsonb,
-  recorded_at timestamptz, comment text, entries jsonb, nice_count integer, niced boolean
+  recorded_at timestamptz, comment text, entries jsonb, nice_count integer, niced boolean,
+  cheers_sent integer, cheers_got integer
 )
 language sql stable security definer set search_path = '' as $$
   with latest as (
@@ -303,7 +311,12 @@ language sql stable security definer set search_path = '' as $$
       where w2.user_id = l.user_id and w2.record_date = l.record_date and w2.deleted_at is null
     ) else null end,
     (select count(*)::integer from public.nice_sets n where n.workout_id = l.id),
-    exists (select 1 from public.nice_sets n where n.workout_id = l.id and n.from_user = auth.uid ())
+    exists (select 1 from public.nice_sets n where n.workout_id = l.id and n.from_user = auth.uid ()),
+    -- 応援: 24時間に何人に送ったか／何人からもらったか（人数。文面や送り主は返さない。ひみつの応援も数える）
+    (select count(distinct c.to_user)::integer from public.cheers c
+      where c.from_user = l.user_id and c.created_at > now() - interval '24 hours'),
+    (select count(distinct c.from_user)::integer from public.cheers c
+      where c.to_user = l.user_id and c.created_at > now() - interval '24 hours')
   from latest l
   join public.profiles p on p.user_id = l.user_id
   order by l.first_completed_at desc
@@ -355,7 +368,9 @@ end $$;
  * お互いに非表示にしていないこと。連絡先・使ってほしくない言葉は断る。
  * 送りすぎ防止: 1時間に30件まで、同じ相手には24時間に3件まで。
  * ------------------------------------------------------------ */
-create or replace function public.send_cheer (p_workout uuid, p_text text)
+-- p_secret = true なら、相手にだけ届く（他の人には見えない）。何も指定しなければ他の人にも見える
+drop function if exists public.send_cheer (uuid, text);
+create or replace function public.send_cheer (p_workout uuid, p_text text, p_secret boolean default false)
 returns void language plpgsql security definer set search_path = '' as $$
 declare
   owner uuid;
@@ -364,7 +379,7 @@ begin
   if auth.uid () is null then raise exception 'login_required'; end if;
   msg := btrim(coalesce(p_text, ''));
   if char_length(msg) = 0 then raise exception 'empty_text'; end if;
-  if char_length(msg) > 30 then raise exception 'too_long'; end if;
+  if char_length(msg) > 50 then raise exception 'too_long'; end if;
   if public.has_ng_word (msg) then raise exception 'ng_word'; end if;
   if public.has_contact_info (msg) then raise exception 'contact_info'; end if;
   if (select count(*) from public.cheers where from_user = auth.uid () and created_at > now() - interval '1 hour') >= 30 then
@@ -386,17 +401,18 @@ begin
   if (select count(*) from public.cheers where from_user = auth.uid () and to_user = owner and created_at > now() - interval '24 hours') >= 3 then
     raise exception 'too_many_to_one';
   end if;
-  insert into public.cheers (from_user, to_user, workout_id, text) values (auth.uid (), owner, p_workout, msg);
+  insert into public.cheers (from_user, to_user, workout_id, text, visible) values (auth.uid (), owner, p_workout, msg, not coalesce(p_secret, false));
 end $$;
 
 -- 自分あての応援（7日分）。送り主は名前を公開している人だけ名前を出す
 drop function if exists public.my_cheers ();
 create or replace function public.my_cheers ()
-returns table (id uuid, text text, created_at timestamptz, read_at timestamptz, from_name text, from_look jsonb)
+returns table (id uuid, text text, created_at timestamptz, read_at timestamptz, from_name text, from_look jsonb, visible boolean)
 language sql stable security definer set search_path = '' as $$
   select c.id, c.text, c.created_at, c.read_at,
     case when p.show_name then p.display_name else 'トレーニー' end,
-    p.look
+    p.look,
+    c.visible
   from public.cheers c
   join public.profiles p on p.user_id = c.from_user
   where c.to_user = auth.uid ()
@@ -410,6 +426,42 @@ create or replace function public.mark_cheers_read ()
 returns void language sql security definer set search_path = '' as $$
   update public.cheers set read_at = now() where to_user = auth.uid () and read_at is null
 $$;
+
+-- 相手のシートに出す応援（その人がいまジムに出ている間だけ。24時間以内・公開に残っているもの）
+-- 送り主の名前は本人の公開設定に従う。見る人が非表示にした人・受け取った人が非表示にした人・停止中の人は出さない
+create or replace function public.cheers_for (p_workout uuid)
+returns table (id uuid, text text, created_at timestamptz, from_name text, is_mine boolean)
+language sql stable security definer set search_path = '' as $$
+  with target as (
+    select w.user_id
+    from public.workouts w
+    join public.profiles p on p.user_id = w.user_id
+    where w.id = p_workout and w.deleted_at is null and p.join_gym and not p.suspended
+      and w.first_completed_at > now() - interval '24 hours'
+      and not exists (select 1 from public.blocks b where b.user_id = auth.uid () and b.blocked_user = w.user_id)
+  )
+  select c.id, c.text, c.created_at,
+    case when s.show_name then s.display_name else 'トレーニー' end,
+    c.from_user = auth.uid ()
+  from public.cheers c
+  join target t on t.user_id = c.to_user
+  join public.profiles s on s.user_id = c.from_user
+  where auth.uid () is not null
+    and c.visible and not s.suspended
+    and c.created_at > now() - interval '24 hours'
+    and not exists (select 1 from public.blocks b where b.user_id = auth.uid () and b.blocked_user = c.from_user)
+    and not exists (select 1 from public.blocks b where b.user_id = c.to_user and b.blocked_user = c.from_user)
+  order by c.created_at desc
+  limit 20
+$$;
+
+-- もらった本人が、その応援を他の人には見せないようにする（本人には残る）
+create or replace function public.hide_cheer (p_cheer uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid () is null then raise exception 'login_required'; end if;
+  update public.cheers set visible = false where id = p_cheer and to_user = auth.uid ();
+end $$;
 
 -- 応援メッセージから送り主を非表示にする / 通報する
 create or replace function public.block_by_cheer (p_cheer uuid)
@@ -549,12 +601,16 @@ grant execute on function public.block_by_workout (uuid) to authenticated;
 grant execute on function public.report_workout (uuid, text) to authenticated;
 
 -- 応援メッセージ
-revoke all on function public.send_cheer (uuid, text) from public, anon;
+revoke all on function public.cheers_for (uuid) from public, anon;
+revoke all on function public.hide_cheer (uuid) from public, anon;
+grant execute on function public.cheers_for (uuid) to authenticated;
+grant execute on function public.hide_cheer (uuid) to authenticated;
+revoke all on function public.send_cheer (uuid, text, boolean) from public, anon;
 revoke all on function public.my_cheers () from public, anon;
 revoke all on function public.mark_cheers_read () from public, anon;
 revoke all on function public.block_by_cheer (uuid) from public, anon;
 revoke all on function public.report_cheer (uuid) from public, anon;
-grant execute on function public.send_cheer (uuid, text) to authenticated;
+grant execute on function public.send_cheer (uuid, text, boolean) to authenticated;
 grant execute on function public.my_cheers () to authenticated;
 grant execute on function public.mark_cheers_read () to authenticated;
 grant execute on function public.block_by_cheer (uuid) to authenticated;

@@ -181,6 +181,13 @@ canvas.px { image-rendering: pixelated; image-rendering: crisp-edges; display: b
 }
 .slot::before { content: ""; position: absolute; left: 50%; width: 40px; margin-left: -20px; bottom: 4px; height: 10px; border-radius: 50%; background: rgba(0,0,0,.35); }
 .slot canvas { position: relative; flex: none; margin-bottom: 8px; }
+/* 応援の演出: 炎は体の後ろ、アイテムは足元の右に置く。タップの邪魔にならないよう操作は通す */
+.slot { overflow: visible; }
+.fx { position: absolute; pointer-events: none; display: block; }
+.slot .fx canvas { position: static; margin: 0; }
+.fx-flame { left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 0; opacity: .95; }
+.fx-items { left: 50%; bottom: 4px; margin-left: 10px; display: flex; align-items: flex-end; gap: 0; z-index: 3; filter: drop-shadow(0 1px 0 rgba(0,0,0,.6)); }
+.fx-items canvas + canvas { margin-left: -3px; }
 .slot[aria-pressed="true"]::before { background: none; border: 2px solid var(--accent); box-shadow: 0 0 8px var(--accent); bottom: 2px; height: 14px; width: 50px; margin-left: -25px; }
 /* 「あなた」は髪と重ならないよう足元の下に置く */
 .slot.me { z-index: 2; }

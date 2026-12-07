@@ -165,7 +165,7 @@ const cheerJp = (e) => {
   if (/Could not find the function|PGRST202|does not exist/i.test(m)) return 'この機能はまだサーバーに入っていません';
   if (/ng_word/.test(m)) return NG_MESSAGE;
   if (/contact_info/.test(m)) return CONTACT_MESSAGE;
-  if (/too_long/.test(m)) return '30文字までです';
+  if (/too_long/.test(m)) return '50文字までです';
   if (/empty_text/.test(m)) return 'メッセージを入力してください';
   if (/too_many_to_one/.test(m)) return '同じ人には1日3件までです';
   if (/rate_limited/.test(m)) return '送りすぎです。少し時間をおいてください';
@@ -180,7 +180,11 @@ const cheerRpc = async (fn, args) => {
   if (error) { const err = new Error(cheerJp(error)); err.missing = missing(error); throw err; }
   return data;
 };
-export const sendCheer = (workoutId, text) => cheerRpc('send_cheer', { p_workout: workoutId, p_text: text });
+// ふつうの応援は2引数のまま呼ぶ（サーバーが古くても通る）。ひみつの時だけ p_secret を付ける
+export const sendCheer = (workoutId, text, secret = false) =>
+  cheerRpc('send_cheer', secret ? { p_workout: workoutId, p_text: text, p_secret: true } : { p_workout: workoutId, p_text: text });
+export const cheersFor = (workoutId) => cheerRpc('cheers_for', { p_workout: workoutId });
+export const hideCheer = (id) => cheerRpc('hide_cheer', { p_cheer: id });
 export const myCheers = () => cheerRpc('my_cheers');
 export const markCheersRead = () => cheerRpc('mark_cheers_read');
 export const blockByCheer = (id) => cheerRpc('block_by_cheer', { p_cheer: id });

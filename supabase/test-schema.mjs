@@ -146,7 +146,7 @@ ok('送られた人に届く', r.rows.length === 1 && r.rows[0].text === '今日
 ok('名前を公開していない送り主は「トレーニー」', r.rows[0].from_name === 'トレーニー', r.rows[0].from_name);
 ok('送った本人には自分あての応援は無い', (await as(A, `select * from public.my_cheers()`)).rows.length === 0);
 ok('自分には送れない', /own_record/.test((await fails(B, `select public.send_cheer($1, 'ナイス')`, [bLatest])) || ''));
-ok('30文字を超えると送れない', /too_long/.test((await fails(A, `select public.send_cheer($1, $2)`, [bLatest, 'あ'.repeat(31)])) || ''));
+ok('51文字を超えると送れない', /too_long/.test((await fails(A, `select public.send_cheer($1, $2)`, [bLatest, 'あ'.repeat(51)])) || ''));
 ok('空は送れない', /empty_text/.test((await fails(A, `select public.send_cheer($1, '   ')`, [bLatest])) || ''));
 ok('卑猥な言葉は送れない', /ng_word/.test((await fails(A, `select public.send_cheer($1, 'ちんこ')`, [bLatest])) || ''));
 ok('URL は送れない', /contact_info/.test((await fails(A, `select public.send_cheer($1, '続きは https://kintore.jp')`, [bLatest])) || ''));
@@ -158,6 +158,55 @@ ok('同じ相手に24時間で4件目は送れない', /too_many_to_one/.test((a
 ok('応援の表へ直接は書けない', !!(await fails(A, `insert into public.cheers (to_user, text) values ($1, 'x')`, [B])));
 ok('他人あての応援は読めない', (await as(A, `select * from public.cheers`).catch(() => ({ rows: [] }))).rows.length === 0);
 r = await as(B, `select * from public.my_cheers()`);
+// ---- みんなにも見える応援 / ひみつ ----
+const C = '00000000-0000-0000-0000-00000000000c';
+await db.query(`insert into auth.users values ($1)`, [C]);
+await as(C, `insert into public.profiles (display_name, join_gym, show_name, show_content) values ('シー', true, true, true)`);
+await as(C, `insert into public.workouts (id, record_date, entries) values (gen_random_uuid(), $1, '[{"exId":"ex_squat","sets":[{"kg":"60","reps":"8","done":true}]}]')`, [today]);
+let seen = await as(C, `select * from public.cheers_for($1)`, [bLatest]);
+ok('第三者にも、相手に送られた応援が見える', seen.rows.length === 3 && seen.rows.some((x) => x.text === '今日も頑張ってるね、ナイス'), `rows=${seen.rows.length}`);
+ok('送り主の名前は公開設定に従う（名前OFFは「トレーニー」）', seen.rows.every((x) => x.from_name === 'トレーニー'));
+ok('自分が送った分は is_mine', (await as(A, `select * from public.cheers_for($1)`, [bLatest])).rows.every((x) => x.is_mine === true)
+  && seen.rows.every((x) => x.is_mine === false));
+// ひみつ: 相手にだけ届く（他の人には見えない）が、人数には数える
+const cLatest = (await as(C, `select * from public.gym_now()`)).rows.find((x) => x.is_me)?.workout_id;
+await as(B, `select public.send_cheer($1, 'ひみつのひとこと', true)`, [cLatest]);
+ok('ひみつの応援も相手には届く', (await as(C, `select * from public.my_cheers()`)).rows.some((x) => x.text === 'ひみつのひとこと' && x.visible === false));
+ok('ひみつの応援は他の人には見えない', !(await as(A, `select * from public.cheers_for($1)`, [cLatest])).rows.some((x) => x.text === 'ひみつのひとこと'));
+const fifty = 'あ'.repeat(49) + 'い';
+ok('50文字ちょうどは送れる', (await fails(A, `select public.send_cheer($1, $2, false)`, [cLatest, fifty])) === null);
+ok('ひみつにしなければ他の人にも見える', (await as(B, `select * from public.cheers_for($1)`, [cLatest])).rows.some((x) => x.text === fifty));
+// 引数を省いた呼び出し（古い画面）は、これまでどおり「みんなに見える」
+ok('引数を省いた呼び出しも通り、みんなに見える', (await fails(B, `select public.send_cheer($1, '二引数のまま')`, [cLatest])) === null
+  && (await as(A, `select * from public.cheers_for($1)`, [cLatest])).rows.some((x) => x.text === '二引数のまま'));
+// 人数: 24時間に何人に送ったか・何人からもらったか
+let gc = (await as(C, `select * from public.gym_now()`)).rows;
+const rowOf = (rows, wid) => rows.find((x) => x.workout_id === wid);
+ok('もらった人数が数えられる（ひみつも含む）', rowOf(gc, cLatest).cheers_got === 2, `got=${rowOf(gc, cLatest).cheers_got}`);
+ok('同じ人から何件もらっても1人と数える', rowOf(gc, bLatest).cheers_got === 1, `got=${rowOf(gc, bLatest).cheers_got}`);
+ok('送った人数が数えられる', rowOf(gc, aLatest).cheers_sent === 2 && rowOf(gc, bLatest).cheers_sent === 1, `A=${rowOf(gc, aLatest).cheers_sent} B=${rowOf(gc, bLatest).cheers_sent}`);
+ok('人数の列は文面や送り主を含まない', !(await as(C, `select * from public.gym_now()`)).fields.some((f) => /text|from_user|to_user/.test(f.name)));
+// 以前の版で送られた分（公開前提でなかったもの）は出さない
+await db.query(`insert into public.cheers (from_user, to_user, text, visible) values ($1, $2, 'むかしの応援', false)`, [A, B]);
+ok('公開前提でなかった応援は出さない', !(await as(C, `select * from public.cheers_for($1)`, [bLatest])).rows.some((x) => x.text === 'むかしの応援'));
+ok('表への直接アクセスはできない', (await as(C, `select * from public.cheers`).catch(() => ({ rows: [] }))).rows.length === 0);
+// もらった本人が公開から外す
+const hideId = seen.rows[0].id;
+await as(C, `select public.hide_cheer($1)`, [hideId]);
+ok('他人は公開から外せない', (await as(C, `select * from public.cheers_for($1)`, [bLatest])).rows.length === 3);
+await as(B, `select public.hide_cheer($1)`, [hideId]);
+ok('もらった本人は公開から外せる（他の人からは消える）', (await as(C, `select * from public.cheers_for($1)`, [bLatest])).rows.length === 2);
+ok('外しても本人の「もらった応援」には残る', (await as(B, `select * from public.my_cheers()`)).rows.some((x) => x.id === hideId));
+// 非表示
+await db.query(`insert into public.blocks (user_id, blocked_user) values ($1, $2)`, [C, A]);
+ok('見る人が非表示にした人の応援は出ない', (await as(C, `select * from public.cheers_for($1)`, [bLatest])).rows.length === 0);
+await db.query(`delete from public.blocks where user_id = $1`, [C]);
+await db.query(`insert into public.blocks (user_id, blocked_user) values ($1, $2)`, [B, A]);
+ok('受け取った人が非表示にした人の応援は、他の人にも出ない', (await as(C, `select * from public.cheers_for($1)`, [bLatest])).rows.length === 0);
+await db.query(`delete from public.blocks where user_id = $1`, [B]);
+ok('ジムに出ていない記録の応援は見られない', (await as(C, `select * from public.cheers_for($1)`, ['00000000-0000-0000-0000-0000000000ff'])).rows.length === 0);
+ok('未ログインは見られない', !!(await fails(null, `select * from public.cheers_for($1)`, [bLatest])));
+await db.query(`update public.cheers set visible = true where text <> 'むかしの応援'`);
 ok('未読のうちは read_at が空', r.rows.every((x) => x.read_at === null));
 await as(B, `select public.mark_cheers_read()`);
 ok('既読にできる', (await as(B, `select * from public.my_cheers()`)).rows.every((x) => x.read_at !== null));

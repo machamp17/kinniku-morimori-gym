@@ -2,6 +2,7 @@
 // 設定・見た目は 'kmg2.demo.*'、記録は store.js（'kmg2.data.v1'）。旧版の 'kmg.*' には触れない。
 
 import { characterCanvas, stageOf, shoulderStageFromExp, shoulderExpFor, SHOULDER_STEPS, DEFAULT_LOOK, FACES } from '../art/character.js';
+import { itemsFor, itemCanvas, flameTier, flameCanvas } from '../art/effects.js';
 import { SKINS, HAIR_COLORS, HAIR_STYLES, CLOTH_COLORS, TOPS, BOTTOMS } from '../art/palette.js';
 import {
   PARTS, PART_FILTERS, EXERCISES, EQUIPMENT, METHOD_COLS, DEMO_PREVIOUS, TITLES, GROWTH_PRESETS,
@@ -138,6 +139,41 @@ function charEl(look, kind = 'detail', { animate = true, label, fit, css } = {})
   draw(0);
   if (animate) animated.add({ c, draw, phase: Math.floor(Math.random() * 4) });
   return c;
+}
+// 応援の演出。炎は背後（もらった人数）、アイテムは足元（送った人数）。ともに24時間の数
+const FX_PX = 2; // ドット絵1つを何CSS pxで表示するか
+function flameEl(got) {
+  const tier = flameTier(got);
+  if (!tier) return null;
+  const c = h('canvas', { class: 'px', 'aria-hidden': 'true' });
+  const draw = (frame) => {
+    const src = flameCanvas(tier, frame);
+    c.width = src.width;
+    c.height = src.height;
+    c.style.width = src.width * FX_PX + 'px';
+    c.style.height = src.height * FX_PX + 'px';
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(src, 0, 0);
+  };
+  draw(0);
+  animated.add({ c, draw, phase: Math.floor(Math.random() * 4) });
+  return h('span', { class: 'fx fx-flame', 'aria-hidden': 'true' }, c);
+}
+function itemsEl(sent) {
+  const list = itemsFor(sent);
+  if (!list.length) return null;
+  return h('span', { class: 'fx fx-items', 'aria-hidden': 'true' }, ...list.map((it) => {
+    const src = itemCanvas(it.id);
+    const c = h('canvas', { class: 'px', width: src.width, height: src.height });
+    c.style.width = src.width * FX_PX + 'px';
+    c.style.height = src.height * FX_PX + 'px';
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(src, 0, 0);
+    return c;
+  }));
 }
 // 顔まわりを切り出したサムネイル（詳細素材の 96x96 部分をそのまま使う）
 function headThumb(look) {
@@ -480,7 +516,7 @@ const menuOf = (entries) => mergeEntries(entries).map((en) => {
 
 // 応援メッセージ。よく使う言い方はタップで入る
 const CHEER_PRESETS = ['ナイスセット！', '今日もお疲れさま', 'その調子！', 'がんばってるね', '刺激もらいました', 'また明日も一緒に'];
-const CHEER_MAX = 30;
+const CHEER_MAX = 50;
 const cheerError = (t) => (findNgWord(t) ? NG_MESSAGE : findContactInfo(t) ? CONTACT_MESSAGE : '');
 
 // 相手へ応援を送るシート。送れたら true
@@ -497,12 +533,23 @@ function openCheerSheet(m) {
     text.addEventListener('input', check);
     const chips = h('div', { class: 'chips', style: 'flex-wrap:wrap' },
       ...CHEER_PRESETS.map((p) => h('button', { type: 'button', onclick: () => { text.value = p; check(); text.focus(); } }, p)));
+    const secret = h('input', { type: 'checkbox', id: 'ch-secret', role: 'switch' });
+    const where = h('p', { class: 'small muted', style: 'margin:0' });
+    const showWhere = () => {
+      where.textContent = secret.checked
+        ? '相手にだけ届きます（他の人には見えません）。足元のごほうびはもらえます。'
+        : 'この応援は、相手のキャラをタップした画面で、他の人にも24時間見えます。送り主の名前は、あなたの「名前を出す」設定に従います。';
+    };
+    secret.addEventListener('change', showWhere);
+    showWhere();
     const body = h('div', { class: 'sheet-body stack' },
-      h('p', { class: 'small muted', style: 'margin:0' }, `${m.nameVisible ? m.name : 'トレーニー'} さんに送ります。相手には、あなたの名前（公開していれば）とこの文だけが届きます。`),
+      h('p', { class: 'small muted', style: 'margin:0' }, `${m.nameVisible ? m.name : 'トレーニー'} さんに送ります。`),
       chips,
       h('label', { class: 'field', for: 'ch-text' }, h('span', {}, `メッセージ（${CHEER_MAX}文字まで）`), text),
       h('div', { style: 'display:flex;justify-content:space-between' },
         h('span', { class: 'small muted' }, 'リンク・連絡先は送れません'), cnt),
+      h('label', { class: 'toggle', for: 'ch-secret' }, h('span', {}, 'ひみつにする', h('br'), h('small', { class: 'muted' }, '相手にだけ届く')), secret),
+      where,
       err);
     const foot = h('div', { class: 'sheet-foot' });
     const sh = openSheet({ title: '応援を送る', body, foot, expandable: false, onClose: () => done(sent) });
@@ -515,7 +562,7 @@ function openCheerSheet(m) {
       if (bad) { err.textContent = bad; return; }
       send.disabled = true;
       try {
-        await cloud.sendCheer(m.id, t);
+        await cloud.sendCheer(m.id, t, secret.checked);
         sent = true;
         sh.close();
         toast('応援を送りました');
@@ -561,9 +608,19 @@ function renderGym() {
     cheerBtn.hidden = !cheers.length;
     fill(cheerBtn, '応援 ', h('b', {}, String(cheers.length)), n ? h('i', {}, String(n)) : null);
   };
+  let seenCheerIds = null; // 最初の読み込みでは通知しない（開いた時に古い分で鳴らさないため）
   async function loadCheers() {
     if (cheersOff || !cloudMode) return;
-    try { cheers = (await cloud.myCheers()) || []; } catch (e) { if (e.missing) cheersOff = true; }
+    try {
+      const next = (await cloud.myCheers()) || [];
+      if (seenCheerIds) {
+        const fresh = next.filter((c) => !seenCheerIds.has(c.id) && !c.read_at);
+        // 新しく届いた応援: その場で知らせる（炎は次の更新で背後に上がる）
+        if (fresh.length) toast(`応援が届きました: ${fresh[0].text}`, false, { label: '見る', fn: () => openCheers() });
+      }
+      seenCheerIds = new Set(next.map((c) => c.id));
+      cheers = next;
+    } catch (e) { if (e.missing) cheersOff = true; }
     drawCheerBtn();
   }
   const head = h('div', { class: 'gym-head' },
@@ -604,7 +661,7 @@ function renderGym() {
     list.map((m, i) => [m, posOf(i)]).sort((a, b) => a[1][1] - b[1][1]).forEach(([m, [x, y]]) => {
       const label = `${m.nameVisible ? m.name : 'トレーニー'}、${m.title}、${agoLabel(m.recordedMinAgo)}`;
       const b = h('button', { class: 'slot' + (m.me ? ' me' : ''), style: `left:${x}%;top:${y}%`, 'aria-pressed': String(selected === m.id), 'aria-label': label, onclick: () => { selected = m.id; drawStage(); openMember(m); } },
-        charEl({ ...m.look, pose: poseOf(m) }, 'gym', { label }));
+        flameEl(m.cheersGot), charEl({ ...m.look, pose: poseOf(m) }, 'gym', { label }), itemsEl(m.cheersSent));
       stage.append(b);
     });
     drawBubbles();
@@ -688,6 +745,7 @@ function renderGym() {
         comment: r.is_me && lm ? (store.commentAlive(lm) ? lm.comment : null) : r.comment ? String(r.comment).slice(0, 40) : null,
         // 自分の分は、まだサーバーに届いていない記録も含めてこの端末の1日分を出す
         menu: r.entries ? menuOf(r.is_me && lm ? store.entriesOfDay(lm.date) : r.entries) : [], nice: r.nice_count, niced: r.niced,
+        cheersSent: r.cheers_sent | 0, cheersGot: r.cheers_got | 0,
         look: r.is_me ? myLook() : safeLook(r.look),
       }));
       // サーバーにまだ届いていない自分の記録も、この端末では表示する
@@ -733,9 +791,13 @@ function renderGym() {
     };
     function draw() {
       fill(body, ...(cheers.length ? cheers.map((c) => h('div', { class: 'card stack', style: 'gap:6px' },
-        h('div', { class: 'small muted' }, `${c.from_name || 'トレーニー'}・${whenLabel(c.created_at)}`, c.read_at ? null : h('b', { class: 'new-dot' }, 'NEW')),
+        h('div', { class: 'small muted' }, `${c.from_name || 'トレーニー'}・${whenLabel(c.created_at)}`, c.read_at ? null : h('b', { class: 'new-dot' }, 'NEW'),
+          h('span', { class: 'pill', style: 'margin-left:6px' }, c.visible ? 'みんなに公開中' : 'ひみつ')),
         h('div', {}, c.text),
-        h('div', { style: 'display:flex;gap:8px' },
+        h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+          c.visible ? h('button', { class: 'btn ghost small-btn', style: 'flex:1 1 100%', onclick: async () => {
+            try { await cloud.hideCheer(c.id); c.visible = false; toast('他の人には見えなくしました'); draw(); refresh(); } catch (e) { toast(e.message, true); }
+          } }, '他の人には見せない') : null,
           h('button', { class: 'btn ghost small-btn', style: 'flex:1', onclick: () => act(cloud.blockByCheer, '非表示にしました', c.id) }, 'この人を非表示'),
           h('button', { class: 'btn ghost small-btn', style: 'flex:1', onclick: () => act(cloud.reportCheer, '通報しました。運営が確認します', c.id) }, '通報')))) 
         : [h('div', { class: 'card muted' }, 'まだ応援は届いていません。')]),
@@ -753,6 +815,10 @@ function renderGym() {
   function openMember(m) {
     let tab = 'comment';
     let busy = false;
+    let pub = null; // みんなに見える応援（サーバーに機能が無い・取れない時は null のまま出さない）
+    if (cloudMode && !cheersOff && /^[0-9a-f-]{36}$/i.test(String(m.id))) {
+      cloud.cheersFor(m.id).then((rows) => { pub = rows || []; draw(); }).catch((e) => { if (e.missing) cheersOff = true; });
+    }
     const body = h('div', { class: 'sheet-body' });
     const sh = openSheet({ title: m.nameVisible ? m.name : 'トレーニー', body, expandable: false, onClose: () => { selected = null; drawStage(); } });
     sh.sheet.style.height = 'auto';
@@ -799,9 +865,17 @@ function renderGym() {
             bodyTags(m.look))),
         h('div', { class: 'seg', role: 'tablist', style: 'margin:12px 0' },
           h('button', { role: 'tab', 'aria-selected': String(tab === 'comment'), onclick: () => { tab = 'comment'; draw(); } }, 'ひとこと'),
-          h('button', { role: 'tab', 'aria-selected': String(tab === 'training'), onclick: () => { tab = 'training'; draw(); } }, 'トレーニング')),
+          h('button', { role: 'tab', 'aria-selected': String(tab === 'training'), onclick: () => { tab = 'training'; draw(); } }, 'トレーニング'),
+          pub ? h('button', { role: 'tab', 'aria-selected': String(tab === 'cheer'), onclick: () => { tab = 'cheer'; draw(); } }, `応援${pub.length ? ' ' + pub.length : ''}`) : null),
         tab === 'comment'
           ? h('div', { class: 'card' }, m.comment ? m.comment : h('span', { class: 'muted' }, 'ひとことはありません'))
+          : tab === 'cheer'
+            ? h('div', { class: 'stack' }, ...(pub && pub.length
+              ? pub.map((c) => h('div', { class: 'card stack', style: 'gap:4px' },
+                h('div', { class: 'small muted' }, `${c.from_name || 'トレーニー'}${c.is_mine ? '（あなた）' : ''}・${whenLabel(c.created_at)}`),
+                h('div', {}, c.text)))
+              : [h('div', { class: 'card muted' }, 'まだ応援はありません。最初の一人になってみませんか。')]),
+              h('p', { class: 'small muted', style: 'margin:0' }, 'この人がジムにいる24時間だけ表示されます。'))
           : m.contentVisible && m.menu.length
             ? h('ul', { class: 'menu-list card', style: 'padding:4px 14px' }, ...m.menu.map(([p, n, s]) => h('li', {}, h('b', {}, p), h('span', {}, n, h('br'), h('span', { class: 'muted small' }, s)))))
             : h('div', { class: 'card muted' }, '内容は非公開'),
@@ -815,7 +889,12 @@ function renderGym() {
             h('span', { class: 'muted', 'aria-label': 'ナイスセット数' }, String(m.nice || 0))),
         m.me || cheersOff ? null : h('button', { class: 'btn block', style: 'margin-top:8px', onclick: async () => {
           if (!cloudMode) { toast('見本の人には送れません'); return; }
-          if (await openCheerSheet(m)) draw();
+          if (await openCheerSheet(m)) {
+            // 送ったらすぐ、相手の応援一覧と、足元のアイテム（送った人数）に反映する
+            try { pub = (await cloud.cheersFor(m.id)) || []; tab = 'cheer'; } catch (e) {}
+            draw();
+            refresh();
+          }
         } }, '応援メッセージを送る'),
         m.me ? null : h('div', { style: 'display:flex;gap:8px;margin-top:8px' },
           h('button', { class: 'btn ghost', style: 'flex:1', onclick: hide }, '非表示'),
