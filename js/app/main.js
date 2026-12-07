@@ -2,7 +2,7 @@
 // 設定・見た目は 'kmg2.demo.*'、記録は store.js（'kmg2.data.v1'）。旧版の 'kmg.*' には触れない。
 
 import { characterCanvas, stageOf, shoulderStageFromExp, shoulderExpFor, SHOULDER_STEPS, DEFAULT_LOOK, FACES } from '../art/character.js';
-import { itemsFor, itemCanvas, flameTier, flameCanvas } from '../art/effects.js';
+import { itemsFor, itemCanvas, flameTier, flameCanvas, ITEM_PX, FLAME_PX } from '../art/effects.js';
 import { SKINS, HAIR_COLORS, HAIR_STYLES, CLOTH_COLORS, TOPS, BOTTOMS } from '../art/palette.js';
 import {
   PARTS, PART_FILTERS, EXERCISES, EQUIPMENT, METHOD_COLS, DEMO_PREVIOUS, TITLES, GROWTH_PRESETS,
@@ -141,7 +141,6 @@ function charEl(look, kind = 'detail', { animate = true, label, fit, css } = {})
   return c;
 }
 // 応援の演出。炎は背後（もらった人数）、アイテムは足元（送った人数）。ともに24時間の数
-const FX_PX = 2; // ドット絵1つを何CSS pxで表示するか
 function flameEl(got) {
   const tier = flameTier(got);
   if (!tier) return null;
@@ -150,8 +149,8 @@ function flameEl(got) {
     const src = flameCanvas(tier, frame);
     c.width = src.width;
     c.height = src.height;
-    c.style.width = src.width * FX_PX + 'px';
-    c.style.height = src.height * FX_PX + 'px';
+    c.style.width = src.width * FLAME_PX + 'px';
+    c.style.height = src.height * FLAME_PX + 'px';
     const ctx = c.getContext('2d');
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, c.width, c.height);
@@ -167,9 +166,9 @@ function itemsEl(sent) {
   return h('span', { class: 'fx fx-items', 'aria-hidden': 'true' }, ...list.map((it) => {
     const src = itemCanvas(it.id);
     const c = h('canvas', { class: 'px', width: src.width, height: src.height });
-    c.style.width = src.width * FX_PX + 'px';
-    c.style.height = src.height * FX_PX + 'px';
-    c.style.left = `calc(50% + ${it.x - (src.width * FX_PX) / 2}px)`;
+    c.style.width = src.width * ITEM_PX + 'px';
+    c.style.height = src.height * ITEM_PX + 'px';
+    c.style.left = `calc(50% + ${it.x - (src.width * ITEM_PX) / 2}px)`;
     c.style.bottom = it.y + 'px';
     const ctx = c.getContext('2d');
     ctx.imageSmoothingEnabled = false;
@@ -432,13 +431,12 @@ function privacyToggles(p, onChange = () => {}) {
 /* ============================================================
  * ジム
  * ============================================================ */
-// 足元の位置（ステージに対する%）。格子に見えないバラバラな配置を tools/gym-layout.mjs で作成。
-// どの2人も横14.5%以上か縦13.8%以上離れるので、320px幅でもタップ領域(44×64px)が重ならない。
-const SLOTS = [[37.5, 33.1], [18.8, 34.1], [70.5, 35.1], [54.7, 46], [85.5, 46.4], [69.7, 49.9], [39.1, 50], [24.4, 53.6], [9.7, 55.1], [47.5, 64.4],
-  [63.6, 64.8], [84.3, 66.1], [12.2, 70.5], [32.9, 71.2], [49.2, 79.1], [15.8, 86.7], [74.6, 89.2], [91.1, 92.8], [56.3, 93.6], [41.8, 94.5]];
-// 人数が少ない時も散らばるよう、埋める順番を固定の並びでばらす（更新のたびに入れ替えない）
-const SLOT_ORDER = [9, 2, 15, 6, 17, 0, 11, 13, 4, 19, 7, 1, 14, 10, 5, 18, 3, 12, 16, 8];
-const posOf = (i) => SLOTS[SLOT_ORDER[i]];
+// ジムの立ち位置（背景画像に対する%。足元の位置）。背景の器具にキャラがかからない床だけを使う。
+// 点は tools/gym-layout.mjs で作り、少人数でも見える所に散らばる順に並べた
+const SLOTS = [[48, 59.2], [79.3, 46.7], [34.1, 46.1], [66.1, 66.6], [33, 67.4], [48.5, 48.9], [62.8, 54.9], [33.7, 56], [49.3, 69.4],
+  [39.6, 86.9], [59.5, 84.7], [91.1, 81.4], [58.2, 95], [40.8, 97], [92, 92.9], [6.6, 87.7], [7.3, 98.5]];
+const PER_PAGE = SLOTS.length; // 1画面の人数。超えた分は次のページ
+const posOf = (i) => SLOTS[i];
 // 壁の文言（依頼者指定）。どれも9文字で、縦書き3文字×3列にきれいに収まる
 const POSTERS = ['こつこつひたむきに', 'あの頃を取り戻そう', 'あなたは出来る必ず'];
 const POSTER_X = [31.3, 44.2, 57.1]; // 背景のポスター枠の位置（画像の幅に対する%）
@@ -596,7 +594,7 @@ function renderGym() {
     }
   }
   let page = 0;
-  const pages = () => Math.max(1, Math.ceil(members.length / 20));
+  const pages = () => Math.max(1, Math.ceil(members.length / PER_PAGE));
   let selected = null;
 
   const countEl = h('strong', {}, String(members.length));
@@ -640,7 +638,7 @@ function renderGym() {
   let bubbleTimer = 0;
   let bag = [];
   let shown = [];
-  function pageMembers() { return members.slice(page * 20, page * 20 + 20); }
+  function pageMembers() { return members.slice(page * PER_PAGE, (page + 1) * PER_PAGE); }
 
   function drawNote() {
     const meShown = members.some((m) => m.me);
@@ -663,7 +661,7 @@ function renderGym() {
     list.map((m, i) => [m, posOf(i)]).sort((a, b) => a[1][1] - b[1][1]).forEach(([m, [x, y]]) => {
       const label = `${m.nameVisible ? m.name : 'トレーニー'}、${m.title}、${agoLabel(m.recordedMinAgo)}`;
       const b = h('button', { class: 'slot' + (m.me ? ' me' : ''), style: `left:${x}%;top:${y}%`, 'aria-pressed': String(selected === m.id), 'aria-label': label, onclick: () => { selected = m.id; drawStage(); openMember(m); } },
-        flameEl(m.cheersGot), charEl({ ...m.look, pose: poseOf(m) }, 'gym', { label }), itemsEl(m.cheersSent));
+        flameEl(m.cheersGot), charEl({ ...m.look, pose: poseOf(m) }, 'gym', { label }), itemsEl(m.cheersSent), cheerTag(m, x));
       stage.append(b);
     });
     drawBubbles();
@@ -676,6 +674,14 @@ function renderGym() {
         h('button', { class: 'btn', 'aria-label': '次のページ', disabled: page === pages() - 1, onclick: () => { page++; bag = []; rotate(); drawStage(); } }, '›')) : null,
     );
     drawNote();
+  }
+  // 「応援が来ている」札。自分は未読があれば強調、他の人はもらった人数
+  function cheerTag(m, x) {
+    const n = m.me ? unread() : 0;
+    const got = m.cheersGot | 0;
+    if (!n && !got) return null;
+    return h('span', { class: 'cheer-tag' + (n ? ' new' : '') + (n && !reduceMotion() ? ' bob' : '') + (x > 75 ? ' left' : '') },
+      n ? `応援が来た！${n}` : `応援${got}人`);
   }
   const candidates = () => pageMembers().filter((m) => m.comment);
   // 同時に3人まで（依頼者指示）。吹き出し同士が重ならない位置の人だけを組み合わせる。
@@ -739,7 +745,7 @@ function renderGym() {
     if (!cloudMode) return;
     try {
       const rows = await cloud.gymNow();
-      loadCheers();
+      await loadCheers(); // 「応援が来た」の札を一緒に出す
       const lm = localMine();
       members = rows.map((r) => ({
         id: r.workout_id, me: r.is_me, name: r.display_name, nameVisible: true, contentVisible: r.entries != null,
@@ -810,6 +816,7 @@ function renderGym() {
       cloud.markCheersRead().then(() => {
         cheers = cheers.map((c) => ({ ...c, read_at: c.read_at || new Date().toISOString() }));
         drawCheerBtn();
+        drawStage(); // 「応援が来た」の札を消す
       }).catch(() => {});
     }
   }
