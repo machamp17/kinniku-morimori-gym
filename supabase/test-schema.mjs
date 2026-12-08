@@ -259,6 +259,48 @@ ok('p_before を渡すと、それより前だけを追加で取れる（もっ�
 await db.exec(`delete from public.blocks; delete from public.cheers; delete from public.reports where reason like '応援メッセージ:%';`);
 ok('準備: 応援の試験あと片付け', !!aLatest);
 
+// 友達紹介
+r = await as(C, `select * from public.gym_now()`);
+ok('友達になる前は is_friend が偽', rowOf(r.rows, aLatest)?.is_friend === false, JSON.stringify(rowOf(r.rows, aLatest)));
+
+const codeA = (await as(A, `select public.my_invite_code() as v`)).rows[0].v;
+ok('紹介コードが作られる', typeof codeA === 'string' && codeA.length > 0, codeA);
+ok('もう一度呼んでも同じコードのまま', (await as(A, `select public.my_invite_code() as v`)).rows[0].v === codeA);
+ok('未ログインはコードを作れない', !!(await fails(null, `select public.my_invite_code()`)));
+ok('自分のコードでは友達になれない', /own_record/.test((await fails(A, `select * from public.accept_invite($1)`, [codeA])) || ''));
+ok('存在しないコードは使えない', /not_available/.test((await fails(C, `select * from public.accept_invite($1)`, ['nosuchcode1'])) || ''));
+
+r = await as(C, `select * from public.accept_invite($1)`, [codeA]);
+ok('コードを踏むと友達になる', r.rows.length === 1, JSON.stringify(r.rows));
+ok('紹介してくれた人の名前が返る（非公開なので「トレーニー」）', r.rows[0].friend_name === 'トレーニー', r.rows[0].friend_name);
+ok('もう一度踏んでもエラーにならない（何度でも踏める）', (await fails(C, `select * from public.accept_invite($1)`, [codeA])) === null);
+
+let fr = await as(A, `select * from public.my_friends()`);
+ok('友達一覧に相手が出る', fr.rows.some((x) => x.friend_id === C), JSON.stringify(fr.rows));
+fr = await as(C, `select * from public.my_friends()`);
+ok('お互いに友達になる', fr.rows.some((x) => x.friend_id === A));
+
+const codeC = (await as(C, `select public.my_invite_code() as v`)).rows[0].v;
+await as(B, `select * from public.accept_invite($1)`, [codeC]);
+fr = await as(B, `select * from public.my_friends()`);
+ok('名前を公開している人はその名前が出る', fr.rows.find((x) => x.friend_id === C)?.display_name === 'シー', JSON.stringify(fr.rows));
+ok('友達の表は利用者から直接は読めない', (await as(B, `select * from public.friends`).catch(() => ({ rows: [] }))).rows.length === 0);
+ok('友達の表へ直接は書けない', !!(await fails(B, `insert into public.friends (friend_id) values ($1)`, [A])));
+ok('未ログインは友達一覧を見られない', !!(await fails(null, `select * from public.my_friends()`)));
+
+r = await as(C, `select * from public.gym_now()`);
+ok('友達になると is_friend が真になる', rowOf(r.rows, aLatest)?.is_friend === true, JSON.stringify(rowOf(r.rows, aLatest)));
+r = await as(A, `select * from public.gym_now()`);
+ok('相手側から見ても is_friend が真（お互い）', rowOf(r.rows, cLatest)?.is_friend === true, JSON.stringify(rowOf(r.rows, cLatest)));
+
+await as(A, `select public.unfriend($1)`, [C]);
+fr = await as(A, `select * from public.my_friends()`);
+ok('友達をやめると自分の一覧から消える', !fr.rows.some((x) => x.friend_id === C));
+fr = await as(C, `select * from public.my_friends()`);
+ok('やめると相手の一覧からも消える（お互い）', !fr.rows.some((x) => x.friend_id === A));
+fr = await as(B, `select * from public.my_friends()`);
+ok('関係のない人の友達には影響しない', fr.rows.some((x) => x.friend_id === C));
+
 // 使ってほしくない言葉
 await db.query(`update public.profiles set suspended = false where user_id = $1`, [A]);
 const badIns = (uid, text) => fails(uid, `insert into public.workouts (id, record_date, entries, public_comment) values (gen_random_uuid(), $1, '[]', $2)`, [today, text]);

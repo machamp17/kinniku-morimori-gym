@@ -194,6 +194,29 @@ export const reportCheer = (id) => cheerRpc('report_cheer', { p_cheer: id });
 // もらった応援の恒久履歴（宝物。7日を過ぎても・相手を非表示にしていても残る）
 export const cheerHistory = (before) => cheerRpc('cheer_history', before ? { p_before: before } : undefined);
 
+/* ---------- 友達（ジム仲間紹介） ----------
+ * 自分の紹介リンクを送り、開いた人とお互いに友達になる。サーバーに関数が無い時は missing を立てる */
+const friendJp = (e) => {
+  const m = e.message || '';
+  if (/Could not find the function|PGRST202|does not exist/i.test(m)) return 'この機能はまだサーバーに入っていません';
+  if (/own_record/.test(m)) return '自分の招待リンクです';
+  if (/not_available/.test(m)) return 'この招待リンクは使えません';
+  return jp(e);
+};
+const friendRpc = async (fn, args) => {
+  need();
+  const { data, error } = await client.rpc(fn, args);
+  if (error) { const err = new Error(friendJp(error)); err.missing = missing(error); throw err; }
+  return data;
+};
+export const myInviteCode = () => friendRpc('my_invite_code');
+export async function acceptInvite(code) {
+  const rows = await friendRpc('accept_invite', { p_code: code });
+  return rows?.[0]?.friend_name || null;
+}
+export const myFriends = () => friendRpc('my_friends');
+export const unfriend = (id) => friendRpc('unfriend', { p_friend: id });
+
 /* ---------- 運営メニュー（管理者だけ。管理者でなければ空か forbidden） ---------- */
 let adminFlag = null; // 1セッション1回だけ聞く
 export async function isAdmin() {

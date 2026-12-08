@@ -201,6 +201,7 @@ canvas.px { image-rendering: pixelated; image-rendering: crisp-edges; display: b
 /* 「あなた」は髪と重ならないよう足元の下に置く */
 .slot.me { z-index: 2; }
 .slot.me::after { content: "あなた"; position: absolute; bottom: -9px; left: 50%; transform: translateX(-50%); font-size: 12px; line-height: 1.25; font-weight: 700; color: var(--accent-ink); background: var(--accent); padding: 0 6px; border-radius: 8px; white-space: nowrap; box-shadow: 0 1px 0 rgba(0,0,0,.5); }
+.slot.friend:not(.me)::after { content: "仲間"; position: absolute; bottom: -9px; left: 50%; transform: translateX(-50%); font-size: 12px; line-height: 1.25; font-weight: 700; color: #2a1a00; background: var(--reward); padding: 0 6px; border-radius: 8px; white-space: nowrap; box-shadow: 0 1px 0 rgba(0,0,0,.5); }
 .bubble {
   position: absolute; z-index: 5; max-width: 132px; padding: 5px 8px; border-radius: 8px;
   background: #f5f7f8; color: #141619; font-size: 12px; font-weight: 700; line-height: 1.35;

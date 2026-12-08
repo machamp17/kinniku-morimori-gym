@@ -298,13 +298,23 @@ const routes = {
   '/growth': renderGrowth,
   '/settings': renderSettings,
   '/settings/character': renderCharacterSettings,
+  '/settings/friends': renderFriends,
   '/settings/admin': renderAdmin,
   '/auth': renderAuth,
   '/auth/reset': renderPasswordReset,
 };
 let cleanup = [];
+// 友達の紹介リンク（#/invite/コード）。どのタイミングで踏んでも（未ログイン・新規登録の確認メール後も）
+// 忘れないように、いったんこの端末に預けておく。ログインが済んだら maybeAcceptInvite() が消費する
+const INVITE_KEY = 'kmg2.pendingInvite';
 function route() {
   let path = location.hash.replace(/^#/, '') || '/gym';
+  const invite = path.match(/^\/invite\/([a-z0-9]+)$/i);
+  if (invite) {
+    try { localStorage.setItem(INVITE_KEY, invite[1]); } catch (e) {}
+    location.hash = '#/gym'; // hashchange で route() がもう一度呼ばれる
+    return;
+  }
   const needLogin = cloud.enabled && !cloud.user(); // 記録はクラウドに保存する。ログインなしでは使わない
   if (needLogin && !path.startsWith('/auth')) path = '/auth';
   else if (!needLogin && path === '/auth') path = '/gym';
@@ -322,7 +332,7 @@ function route() {
   $('#btn-back').hidden = !sub;
   $('#btn-settings').hidden = sub;
   const tt = $('#top-title');
-  const subTitle = path === '/settings' ? '設定' : path === '/settings/character' ? 'キャラクター設定' : path === '/settings/admin' ? '運営メニュー' : null;
+  const subTitle = path === '/settings' ? '設定' : path === '/settings/character' ? 'キャラクター設定' : path === '/settings/friends' ? '友達' : path === '/settings/admin' ? '運営メニュー' : null;
   tt.classList.remove('has-logo');
   tt.querySelector('canvas')?.remove();
   fill(tt, h('span', { class: 'logo-text' }, subTitle || '筋肉モリモリジム'));
@@ -331,6 +341,25 @@ function route() {
   routes[path]();
   view.scrollTop = 0;
   window.scrollTo(0, 0);
+  maybeAcceptInvite();
+}
+// 預けておいた紹介コードがあり、ログイン済みなら友達になる（自動。驚かせないので失敗しても黙って片付ける）
+let acceptingInvite = false;
+async function maybeAcceptInvite() {
+  if (acceptingInvite || !cloud.enabled || !cloud.user()) return;
+  let code;
+  try { code = localStorage.getItem(INVITE_KEY); } catch (e) { code = null; }
+  if (!code) return;
+  acceptingInvite = true;
+  try {
+    const name = await cloud.acceptInvite(code);
+    try { localStorage.removeItem(INVITE_KEY); } catch (e) {}
+    toast(`${name || 'トレーニー'}さんと友達になりました`);
+  } catch (e) {
+    if (!e.missing) { try { localStorage.removeItem(INVITE_KEY); } catch (err) {} }
+  } finally {
+    acceptingInvite = false;
+  }
 }
 window.addEventListener('hashchange', route);
 $('#btn-settings').addEventListener('click', () => (location.hash = '#/settings'));
@@ -666,8 +695,8 @@ function renderGym() {
     else if (!list.length) stage.append(h('div', { class: 'empty gym-empty' }, h('b', {}, 'まだ誰もいません'), '記録を保存して公開すると、ここに表示されます。'));
     // 奥（上）の人から置き、手前の人が前に重なるようにする
     list.map((m, i) => [m, posOf(i)]).sort((a, b) => a[1][1] - b[1][1]).forEach(([m, [x, y]]) => {
-      const label = `${m.nameVisible ? m.name : 'トレーニー'}、${m.title}、${agoLabel(m.recordedMinAgo)}`;
-      const b = h('button', { class: 'slot' + (m.me ? ' me' : ''), style: `left:${x}%;top:${y}%`, 'aria-pressed': String(selected === m.id), 'aria-label': label, onclick: () => { selected = m.id; drawStage(); openMember(m); } },
+      const label = `${m.nameVisible ? m.name : 'トレーニー'}、${m.title}、${agoLabel(m.recordedMinAgo)}${m.isFriend ? '、友達' : ''}`;
+      const b = h('button', { class: 'slot' + (m.me ? ' me' : '') + (m.isFriend ? ' friend' : ''), style: `left:${x}%;top:${y}%`, 'aria-pressed': String(selected === m.id), 'aria-label': label, onclick: () => { selected = m.id; drawStage(); openMember(m); } },
         flameEl(m.cheersGot), charEl({ ...m.look, pose: poseOf(m) }, 'gym', { label }), itemsEl(m.cheersSent), cheerTag(m, x));
       stage.append(b);
     });
@@ -760,7 +789,7 @@ function renderGym() {
         comment: r.is_me && lm ? (store.commentAlive(lm) ? lm.comment : null) : r.comment ? String(r.comment).slice(0, 40) : null,
         // 自分の分は、まだサーバーに届いていない記録も含めてこの端末の1日分を出す
         menu: r.entries ? menuOf(r.is_me && lm ? store.entriesOfDay(lm.date) : r.entries) : [], nice: r.nice_count, niced: r.niced,
-        cheersSent: r.cheers_sent | 0, cheersGot: r.cheers_got | 0,
+        cheersSent: r.cheers_sent | 0, cheersGot: r.cheers_got | 0, isFriend: !!r.is_friend,
         look: r.is_me ? myLook() : safeLook(r.look),
       }));
       // サーバーにまだ届いていない自分の記録も、この端末では表示する
@@ -2007,6 +2036,7 @@ function renderSettings() {
   view.append(h('div', { class: 'pad stack' },
     h('div', { class: 'list' },
       h('a', { href: '#/settings/character' }, h('span', {}, 'キャラクター設定'), h('span', { class: 'v' }, `タイプ: ${state.profile.look.type === 'female' ? '女性' : '男性'} ›`)),
+      cloud.enabled && cloud.user() ? h('a', { href: '#/settings/friends' }, h('span', {}, '友達'), h('span', { class: 'v' }, '紹介してジム仲間を増やす ›')) : null,
       ...accountRows()),
     h('h2', { class: 'sec' }, '記録のデータ', h('small', {}, cloud.user() ? 'クラウドに保存（この端末にも控え）' : 'この端末のブラウザだけに保存')),
     dataCard(),
@@ -2203,6 +2233,60 @@ function renderCharacterSettings() {
     );
   }
   draw();
+}
+
+/* ============================================================
+ * 友達（ジム仲間紹介）
+ * 自分の紹介リンクを送り、開いた人とお互いに友達になる。友達かどうかで共有ジムの表示範囲は変えない（印だけ）。
+ * ============================================================ */
+function renderFriends() {
+  const box = h('div', { class: 'pad stack' });
+  view.append(box);
+  let code = null;
+  let friends = [];
+  let loading = true;
+  let missing = false;
+  function draw() {
+    const url = code ? location.origin + location.pathname + '#/invite/' + code : '';
+    fill(box,
+      h('h2', { class: 'sec' }, '友達を紹介する'),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'このリンクを開いた人と、お互いに「友達」になります。何人にでも送れます。'),
+      h('div', { class: 'card stack' },
+        code ? h('p', { class: 'small', style: 'margin:0;word-break:break-all' }, url) : h('p', { class: 'small muted', style: 'margin:0' }, '読み込み中…'),
+        h('button', { class: 'btn primary lg block', disabled: !code, onclick: () => shareInvite(url) }, 'リンクを送る')),
+      h('h2', { class: 'sec' }, '友達一覧', h('small', {}, friends.length ? `${friends.length}人` : '')),
+      ...(loading ? [h('div', { class: 'card muted' }, '読み込み中…')]
+        : missing ? [h('div', { class: 'empty' }, h('b', {}, 'この機能はまだ使えません'))]
+        : friends.length ? friends.map((f) => h('div', { class: 'card', style: 'display:flex;align-items:center;gap:10px' },
+            charEl(safeLook(f.look), 'detail', { animate: false, label: f.display_name, fit: 56 }),
+            h('div', { style: 'flex:1' }, h('div', {}, f.display_name), h('div', { class: 'small muted' }, titleName(f.title_id))),
+            h('button', { class: 'btn ghost small-btn', onclick: () => removeFriend(f) }, '友達をやめる')))
+        : [h('div', { class: 'empty' }, h('b', {}, 'まだ友達はいません'), 'リンクを送って、ジム仲間を紹介しましょう。')]));
+  }
+  async function shareInvite(url) {
+    const text = '一緒に筋肉モリモリジムで続けよう！このリンクから友達になれます。';
+    try {
+      if (navigator.share) { await navigator.share({ title: '筋肉モリモリジム', text, url }); return; }
+    } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(url); toast('リンクをコピーしました'); } catch (e) { toast('コピーできませんでした', true); }
+  }
+  async function removeFriend(f) {
+    const ok = await confirmDialog('友達をやめる', `${f.display_name} さんを友達から外します。`, [{ label: 'やめる', value: null }, { label: '外す', value: true, primary: true }]);
+    if (!ok) return;
+    try {
+      await cloud.unfriend(f.friend_id);
+      friends = friends.filter((x) => x.friend_id !== f.friend_id);
+      draw();
+      toast('友達から外しました');
+    } catch (e) { toast(e.message, true); }
+  }
+  draw();
+  (async () => {
+    try { code = await cloud.myInviteCode(); } catch (e) { if (e.missing) missing = true; }
+    try { friends = (await cloud.myFriends()) || []; } catch (e) { if (e.missing) missing = true; }
+    loading = false;
+    draw();
+  })();
 }
 
 /* ============================================================

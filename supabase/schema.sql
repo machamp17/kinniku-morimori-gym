@@ -149,6 +149,76 @@ insert into public.ng_words (word) values
 on conflict do nothing;
 
 /* ------------------------------------------------------------
+ * 友達（ジム仲間紹介）
+ * 自分の紹介リンクを人に送り、開いた人とお互いに「友達」になる。何人にでも送れる（使い切りではない）。
+ * 相手の内部IDを知らなくても誘える（コード経由）。友達かどうかで表示範囲は変えない（ジムの印だけ）。
+ * ------------------------------------------------------------ */
+alter table public.profiles add column if not exists invite_code text unique;
+
+create table if not exists public.friends (
+  user_id uuid not null default auth.uid () references auth.users (id) on delete cascade,
+  friend_id uuid not null references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, friend_id),
+  check (user_id <> friend_id)
+);
+alter table public.friends enable row level security; -- 関数経由だけ
+
+-- 自分の紹介コード（無ければこの時に作る。衝突したら作り直す）
+create or replace function public.my_invite_code ()
+returns text language plpgsql security definer set search_path = '' as $$
+declare code text;
+begin
+  if auth.uid () is null then raise exception 'login_required'; end if;
+  select invite_code into code from public.profiles where user_id = auth.uid ();
+  if code is null then
+    loop
+      code := substr(replace(gen_random_uuid ()::text, '-', ''), 1, 10);
+      begin
+        update public.profiles set invite_code = code where user_id = auth.uid ();
+        exit;
+      exception when unique_violation then
+        -- 衝突したら次の周でもう一度
+      end;
+    end loop;
+  end if;
+  return code;
+end $$;
+
+-- 紹介コードを踏んだら、誘ってくれた人とお互いに友達になる
+create or replace function public.accept_invite (p_code text)
+returns table (friend_name text) language plpgsql security definer set search_path = '' as $$
+declare inviter uuid;
+begin
+  if auth.uid () is null then raise exception 'login_required'; end if;
+  select user_id into inviter from public.profiles where invite_code = p_code;
+  if inviter is null then raise exception 'not_available'; end if;
+  if inviter = auth.uid () then raise exception 'own_record'; end if;
+  insert into public.friends (user_id, friend_id) values (auth.uid (), inviter) on conflict do nothing;
+  insert into public.friends (user_id, friend_id) values (inviter, auth.uid ()) on conflict do nothing;
+  return query select case when p.show_name then p.display_name else 'トレーニー' end from public.profiles p where p.user_id = inviter;
+end $$;
+
+-- 友達一覧（増えた順）
+create or replace function public.my_friends ()
+returns table (friend_id uuid, display_name text, title_id text, look jsonb, since timestamptz)
+language sql stable security definer set search_path = '' as $$
+  select f.friend_id, case when p.show_name then p.display_name else 'トレーニー' end, p.title_id, p.look, f.created_at
+  from public.friends f
+  join public.profiles p on p.user_id = f.friend_id
+  where f.user_id = auth.uid ()
+  order by f.created_at desc
+$$;
+
+-- 友達をやめる（お互いから外す）
+create or replace function public.unfriend (p_friend uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid () is null then raise exception 'login_required'; end if;
+  delete from public.friends where (user_id = auth.uid () and friend_id = p_friend) or (user_id = p_friend and friend_id = auth.uid ());
+end $$;
+
+/* ------------------------------------------------------------
  * 運営（管理者）
  * 誰が管理者かは下の SQL で自分を入れる。アプリからは増やせない。
  *   insert into public.admins (user_id) select id from auth.users where email = 'あなたのメール';
@@ -280,7 +350,7 @@ create or replace function public.gym_now ()
 returns table (
   workout_id uuid, is_me boolean, display_name text, title_id text, look jsonb,
   recorded_at timestamptz, comment text, entries jsonb, nice_count integer, niced boolean,
-  cheers_sent integer, cheers_got integer
+  cheers_sent integer, cheers_got integer, is_friend boolean
 )
 language sql stable security definer set search_path = '' as $$
   with latest as (
@@ -316,7 +386,8 @@ language sql stable security definer set search_path = '' as $$
     (select count(distinct c.to_user)::integer from public.cheers c
       where c.from_user = l.user_id and c.created_at > now() - interval '24 hours'),
     (select count(distinct c.from_user)::integer from public.cheers c
-      where c.to_user = l.user_id and c.created_at > now() - interval '24 hours')
+      where c.to_user = l.user_id and c.created_at > now() - interval '24 hours'),
+    exists (select 1 from public.friends f where f.user_id = auth.uid () and f.friend_id = l.user_id)
   from latest l
   join public.profiles p on p.user_id = l.user_id
   order by l.first_completed_at desc
@@ -655,6 +726,16 @@ grant execute on function public.block_by_cheer (uuid) to authenticated;
 grant execute on function public.unblock_by_cheer (uuid) to authenticated;
 grant execute on function public.report_cheer (uuid) to authenticated;
 grant execute on function public.cheer_history (timestamptz) to authenticated;
+
+-- 友達紹介
+revoke all on function public.my_invite_code () from public, anon;
+revoke all on function public.accept_invite (text) from public, anon;
+revoke all on function public.my_friends () from public, anon;
+revoke all on function public.unfriend (uuid) from public, anon;
+grant execute on function public.my_invite_code () to authenticated;
+grant execute on function public.accept_invite (text) to authenticated;
+grant execute on function public.my_friends () to authenticated;
+grant execute on function public.unfriend (uuid) to authenticated;
 
 -- 運営メニュー（中で管理者かどうかを見ている）
 revoke all on function public.is_admin () from public, anon;
