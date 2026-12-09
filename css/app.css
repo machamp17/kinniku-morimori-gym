@@ -355,6 +355,16 @@ body.typing .view { padding-bottom: 16px; }
 /* 送信状態（問題がある時だけ表示） */
 .sync-pill { flex: none; font-size: 12px; color: var(--reward); border: 1px solid #6b5520; background: #2a2518; border-radius: 12px; padding: 2px 8px; text-decoration: none; white-space: nowrap; }
 .sync-pill.warn { color: var(--error); border-color: #7a3a3a; background: #2a1818; }
+.recruit-pill {
+  flex: none; font-size: 12px; font-weight: 700; color: var(--accent-ink);
+  background: var(--accent); border-radius: 12px; padding: 5px 10px;
+  text-decoration: none; white-space: nowrap;
+  animation: recruit-pulse 2.2s ease-in-out infinite;
+}
+@keyframes recruit-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(57, 217, 198, .55); }
+  50% { box-shadow: 0 0 0 5px rgba(57, 217, 198, 0); }
+}
 
 .member .portrait canvas { max-width: 100%; }
 

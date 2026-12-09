@@ -331,6 +331,7 @@ function route() {
   const sub = path.startsWith('/settings');
   $('#btn-back').hidden = !sub;
   $('#btn-settings').hidden = sub;
+  $('#recruit-pill').hidden = !(path === '/gym' && cloud.enabled && !!cloud.user());
   const tt = $('#top-title');
   const subTitle = path === '/settings' ? '設定' : path === '/settings/character' ? 'キャラクター設定' : path === '/settings/friends' ? '友達' : path === '/settings/admin' ? '運営メニュー' : null;
   tt.classList.remove('has-logo');
