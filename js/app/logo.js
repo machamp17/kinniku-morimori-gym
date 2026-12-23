@@ -18,7 +18,7 @@ let fontReady = null;
 function loadFont() {
   if (!fontReady) {
     fontReady = Promise.race([
-      document.fonts ? Promise.all([document.fonts.load(`16px ${FONT}`, '筋肉モリモリジム'), document.fonts.load(`11px ${FONT}`, 'こつこつひたむきにあの頃を取り戻そうなたは出来る必ず')]) : Promise.resolve(),
+      document.fonts ? Promise.all([document.fonts.load(`16px ${FONT}`, '筋肉モリモリジムもり食堂'), document.fonts.load(`11px ${FONT}`, 'こつこつひたむきにあの頃を取り戻そうなたは出来る必ず')]) : Promise.resolve(),
       new Promise((r) => setTimeout(r, 2500)),
     ]).then(() => document.fonts && document.fonts.check(`16px ${FONT}`, '筋'));
   }
@@ -59,7 +59,11 @@ function bitmap(text) {
 // 文字の縦位置で色を変える（上: 白っぽい → 下: ティール）
 const GRAD = ['#ffffff', '#e8fffb', '#c4fbf3', '#9af2e6', '#72e8d9', '#52dfcd', '#39d9c6', '#2fc7b5', '#27b3a3', '#219e90'];
 
-export async function logoCanvas(text = '筋肉モリモリジム', { withIcons = false } = {}) {
+// 食堂のロゴはオレンジ
+const WARM = ['#ffffff', '#fff6e6', '#ffe9c4', '#ffd89c', '#ffc678', '#ffb35a', '#ff9d42', '#f0882f', '#dd7422', '#c46118'];
+
+export async function logoCanvas(text = '筋肉モリモリジム', { withIcons = false, warm = false } = {}) {
+  const grad = warm ? WARM : GRAD;
   const ok = await loadFont();
   if (!ok) return null;
   const m = bitmap(text);
@@ -96,7 +100,7 @@ export async function logoCanvas(text = '筋肉モリモリジム', { withIcons 
     for (let x = 0; x < tw; x++) {
       if (!m[y][x]) continue;
       const t = bot > top ? (y - top) / (bot - top) : 0;
-      px(ox + x, oy + y, GRAD[Math.min(GRAD.length - 1, Math.floor(t * GRAD.length))]);
+      px(ox + x, oy + y, grad[Math.min(grad.length - 1, Math.floor(t * grad.length))]);
     }
   if (withIcons) {
     const iy = oy + Math.round((top + bot) / 2) - 3;
@@ -108,8 +112,8 @@ export async function logoCanvas(text = '筋肉モリモリジム', { withIcons 
 }
 
 // 要素にロゴを入れる。heightCss: 目安の表示の高さ。端末の画素比に対して整数倍で拡大
-export async function mountLogo(el, { heightCss = 28, withIcons = false, text } = {}) {
-  const c = await logoCanvas(text, { withIcons });
+export async function mountLogo(el, { heightCss = 28, withIcons = false, warm = false, text } = {}) {
+  const c = await logoCanvas(text, { withIcons, warm });
   if (!c || !el.isConnected) return false;
   const dpr = window.devicePixelRatio || 1;
   const k = Math.max(1, Math.round((heightCss * dpr) / c.height));

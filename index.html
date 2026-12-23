@@ -14,6 +14,24 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DotGothic16&display=swap">
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/food.css">
+<link rel="modulepreload" href="js/app/main.js">
+<link rel="modulepreload" href="js/app/data.js">
+<link rel="modulepreload" href="js/app/exercises.js">
+<link rel="modulepreload" href="js/app/store.js">
+<link rel="modulepreload" href="js/app/cloud.js">
+<link rel="modulepreload" href="js/app/config.js">
+<link rel="modulepreload" href="js/app/ngwords.js">
+<link rel="modulepreload" href="js/app/insights.js">
+<link rel="modulepreload" href="js/app/logo.js">
+<link rel="modulepreload" href="js/app/foodui.js">
+<link rel="modulepreload" href="js/app/foodlogic.js">
+<link rel="modulepreload" href="js/art/character.js">
+<link rel="modulepreload" href="js/art/raster.js">
+<link rel="modulepreload" href="js/art/palette.js">
+<link rel="modulepreload" href="js/art/hair.js">
+<link rel="modulepreload" href="js/art/effects.js">
+<link rel="modulepreload" href="js/vendor/supabase.js">
 </head>
 <body>
 <div id="app" class="app">
@@ -24,12 +42,25 @@
     <a class="recruit-pill" id="recruit-pill" href="#/settings/friends" hidden>部員募集はこちら</a>
     <button class="icon-btn" id="btn-settings" aria-label="設定"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 5.1l-1.9-.4a6.9 6.9 0 0 1-.7 1.6l1.1 1.6-1.9 1.9-1.6-1.1c-.5.3-1 .5-1.6.7l-.4 1.9h-2.7l-.4-1.9c-.6-.2-1.1-.4-1.6-.7l-1.6 1.1-1.9-1.9 1.1-1.6c-.3-.5-.5-1-.7-1.6l-1.9-.4v-2.7l1.9-.4c.2-.6.4-1.1.7-1.6L4.4 7.1l1.9-1.9 1.6 1.1c.5-.3 1-.5 1.6-.7l.4-1.9h2.7l.4 1.9c.6.2 1.1.4 1.6.7l1.6-1.1 1.9 1.9-1.1 1.6c.3.5.5 1 .7 1.6l1.9.4z" /></svg></button>
   </header>
+  <nav class="lens" id="lens" hidden aria-label="ジムと食堂の切り替え">
+    <a href="#/gym"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10h2v4H2zM20 10h2v4h-2zM5 7h3v10H5zM16 7h3v10h-3zM8 11h8v2H8z" /></svg>ジム<b id="lens-gym"></b></a>
+    <a href="#/shokudo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11h18a9 9 0 0 1-5.5 8.3V21h-7v-1.700A9 9 0 0 1 3 11zM8 4h1.600v5H8zM11.200 3h1.600v6h-1.600zM14.400 4H16v5h-1.600z" /></svg>食堂<b id="lens-eat"></b><i id="lens-new" hidden></i></a>
+    <span id="lens-side"></span>
+  </nav>
   <main id="view" class="view" tabindex="-1"></main>
   <nav class="nav" id="nav" hidden aria-label="メイン">
     <a href="#/gym" data-tab="gym"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10h2v4H2zM20 10h2v4h-2zM5 7h3v10H5zM16 7h3v10h-3zM8 11h8v2H8z" /></svg><span>ジム</span></a>
+    <a href="#/team" data-tab="team" id="nav-team" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v4H3zM3 10h5v4H3zM10 10h4v4h-4zM16 10h5v4h-5zM3 16h5v4H3zM10 16h4v4h-4zM16 16h5v4h-5z" /></svg><span>みんな</span></a>
     <a href="#/record" data-tab="record"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v2h2v16H5V5h2zm2 0v3h6V3zM8 10h8v1.6H8zm0 4h8v1.6H8zm0 4h5v1.6H8z" /></svg><span>記録</span></a>
     <a href="#/history" data-tab="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16v1.6H4zM5 12h3v7H5zm5.5-5h3v12h-3zM16 9h3v10h-3z" /></svg><span>履歴</span></a>
     <a href="#/growth" data-tab="growth"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM3 9.5c2 .8 4.5 1.3 6 1.3h6c1.5 0 4-.5 6-1.3l.7 1.8c-1.8.7-3.8 1.2-5.2 1.4V16l1.5 6h-2.2L14.5 17h-5l-1.3 5H6l1.5-6v-3.3C6.1 12.5 4.1 12 2.3 11.3z" /></svg><span>成長</span></a>
+  </nav>
+  <nav class="nav" id="nav-food" hidden aria-label="食堂のメニュー">
+    <a href="#/shokudo" data-tab="shokudo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11h18a9 9 0 0 1-5.500 8.300V21h-7v-1.700A9 9 0 0 1 3 11zM8 4h1.600v5H8zM11.200 3h1.600v6h-1.600zM14.400 4H16v5h-1.600z" /></svg><span>食堂</span></a>
+    <a href="#/team" data-tab="team"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v4H3zM3 10h5v4H3zM10 10h4v4h-4zM16 10h5v4h-5zM3 16h5v4H3zM10 16h4v4h-4zM16 16h5v4h-5z" /></svg><span>みんな</span></a>
+    <a href="#/meal" data-tab="meal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l1.500-2h5L16 5h4v15H4V5zm4 3.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9zm0 2a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5z" /></svg><span>記録</span></a>
+    <a href="#/meals" data-tab="meals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h2v2h8V3h2v2h3v16H3V5h3zm-1 7v9h14v-9zm2 2h3v3H7z" /></svg><span>履歴</span></a>
+    <a href="#/goal" data-tab="goal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h2v1h12l-3 4.500L19 13H7v8H5z" /></svg><span>目安</span></a>
   </nav>
   <div id="sheet-root"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

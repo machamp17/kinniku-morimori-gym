@@ -13,6 +13,8 @@ import * as store from './store.js';
 import * as cloud from './cloud.js';
 import { findNgWord, NG_MESSAGE, findContactInfo, CONTACT_MESSAGE } from './ngwords.js';
 import * as I from './insights.js';
+import { createFood } from './foodui.js';
+import { mergeField, comma, dayKey } from './foodlogic.js';
 
 /* ---------- 部位の色（カレンダーやメニューの印） ---------- */
 const PART_COLOR = { chest: '#ef6b5b', back: '#4aa3ff', shoulder: '#f2c75c', leg: '#39d9c6', arm: '#b48cff', abs: '#ff9f43', cardio: '#9aa6b1' };
@@ -107,14 +109,14 @@ function toast(msg, bad = false, action) {
   const t = $('#toast');
   fill(t, msg);
   if (action) {
-    const b = h('button', { class: 'btn', style: 'min-height:32px;margin-left:10px;padding:0 10px', onclick: () => { action.fn(); t.classList.remove('show'); } }, action.label);
+    const b = h('button', { class: 'btn', style: 'min-height:32px;margin-left:10px;padding:0 10px', onclick: () => { action.fn(); t.classList.remove('show'); t.style.pointerEvents = 'none'; } }, action.label);
     t.append(b);
     t.style.pointerEvents = 'auto';
   } else t.style.pointerEvents = 'none';
   t.classList.toggle('bad', bad);
   t.classList.add('show');
   clearTimeout(toastT);
-  toastT = setTimeout(() => t.classList.remove('show'), action ? 5000 : 2800);
+  toastT = setTimeout(() => { t.classList.remove('show'); t.style.pointerEvents = 'none'; }, action ? 5000 : 2800); // 消えたあとに、見えないまま下のボタンをふさがない
 }
 
 /* ---------- キャラ描画とアニメーション ---------- */
@@ -296,6 +298,11 @@ const routes = {
   '/record': renderRecord,
   '/history': renderHistory,
   '/growth': renderGrowth,
+  '/shokudo': () => renderGym('food'),
+  '/meal': () => food.renderMeal(),
+  '/meals': () => { cleanup.push(food.renderMeals()); },
+  '/goal': () => food.renderGoal(),
+  '/team': () => food.renderTeam(),
   '/settings': renderSettings,
   '/settings/character': renderCharacterSettings,
   '/settings/friends': renderFriends,
@@ -303,6 +310,31 @@ const routes = {
   '/auth': renderAuth,
   '/auth/reset': renderPasswordReset,
 };
+// 上のタブ（ジム／食堂）。同じ役割の画面どうしを行き来する。#/team（みんなの1週間）は、来た側の色のまま
+const PAIR = { '/gym': '/shokudo', '/record': '/meal', '/history': '/meals', '/growth': '/goal' };
+const FOOD_PATHS = Object.values(PAIR);
+let lens = 'gym';
+function drawLens(path) {
+  const main = !!PAIR[path] || FOOD_PATHS.includes(path) || path === '/team';
+  if (path !== '/team') lens = FOOD_PATHS.includes(path) ? 'food' : 'gym';
+  const eat = lens === 'food';
+  $('#app').classList.toggle('shokudo', eat && main);
+  $('#lens').hidden = !main || !food.S.on;
+  $('#nav-team').hidden = !food.S.on;
+  $('#nav').hidden = $('#nav').hidden || (eat && main);
+  $('#nav-food').hidden = !(eat && main);
+  const [a, b] = $('#lens').querySelectorAll('a');
+  a.href = '#' + (eat ? Object.keys(PAIR).find((k) => PAIR[k] === path) || '/gym' : PAIR[path] ? path : '/gym');
+  b.href = '#' + (eat ? (FOOD_PATHS.includes(path) ? path : '/shokudo') : PAIR[path] || '/shokudo');
+  (eat ? b : a).setAttribute('aria-current', 'page');
+  (eat ? a : b).removeAttribute('aria-current');
+  drawLensBadge();
+}
+function drawLensBadge() {
+  const n = food.me()?.unread || 0, el = $('#lens-new');
+  el.hidden = !n;
+  el.textContent = String(n);
+}
 let cleanup = [];
 // 友達の紹介リンク（#/invite/コード）。どのタイミングで踏んでも（未ログイン・新規登録の確認メール後も）
 // 忘れないように、いったんこの端末に預けておく。ログインが済んだら maybeAcceptInvite() が消費する
@@ -319,7 +351,7 @@ function route() {
   if (needLogin && !path.startsWith('/auth')) path = '/auth';
   else if (!needLogin && path === '/auth') path = '/gym';
   else if (!path.startsWith('/auth') && !state.onboarded && path !== '/onboarding') path = '/onboarding';
-  if (!routes[path]) path = '/gym';
+  if (!routes[path] || ((FOOD_PATHS.includes(path) || path === '/team') && (!cloud.user() || !food.S.on))) path = '/gym';
   cleanup.forEach((f) => f());
   cleanup = [];
   sheetStack.slice().forEach((s) => s.close());
@@ -331,13 +363,16 @@ function route() {
   const sub = path.startsWith('/settings');
   $('#btn-back').hidden = !sub;
   $('#btn-settings').hidden = sub;
-  $('#recruit-pill').hidden = !(path === '/gym' && cloud.enabled && !!cloud.user());
+  drawLens(path);
+  $('#recruit-pill').hidden = !((path === '/gym' || path === '/shokudo') && cloud.enabled && !!cloud.user());
   const tt = $('#top-title');
-  const subTitle = path === '/settings' ? '設定' : path === '/settings/character' ? 'キャラクター設定' : path === '/settings/friends' ? '友達' : path === '/settings/admin' ? '運営メニュー' : null;
+  const subTitle = path === '/settings' ? '設定' : path === '/settings/character' ? 'キャラクター設定' : path === '/settings/friends' ? '仲間' : path === '/settings/admin' ? '運営メニュー' : null;
   tt.classList.remove('has-logo');
   tt.querySelector('canvas')?.remove();
-  fill(tt, h('span', { class: 'logo-text' }, subTitle || '筋肉モリモリジム'));
-  if (!subTitle) mountLogo(tt, { heightCss: 32 });
+  const eatLogo = $('#app').classList.contains('shokudo');
+  const name = eatLogo ? '筋肉もりもり食堂' : '筋肉モリモリジム';
+  fill(tt, h('span', { class: 'logo-text' }, subTitle || name));
+  if (!subTitle) mountLogo(tt, { heightCss: 32, text: name, warm: eatLogo });
   fill(view);
   routes[path]();
   view.scrollTop = 0;
@@ -355,7 +390,7 @@ async function maybeAcceptInvite() {
   try {
     const name = await cloud.acceptInvite(code);
     try { localStorage.removeItem(INVITE_KEY); } catch (e) {}
-    toast(`${name || 'トレーニー'}さんと友達になりました`);
+    toast(`${name || 'トレーニー'}さんと仲間になりました`);
   } catch (e) {
     if (!e.missing) { try { localStorage.removeItem(INVITE_KEY); } catch (err) {} }
   } finally {
@@ -607,10 +642,18 @@ function openCheerSheet(m) {
   });
 }
 
-function renderGym() {
+// ジムと食堂を行き来した時、読み直しを待たずに同じ人を同じ場所へ出すための控え
+let field = { uid: null, gym: [], at: 0 };
+let fieldApi = null; // 表示中のジム・食堂（食事のコメントが届いた時に更新する）
+let livePane = null; // 開いている食事のシート。裏で読み直した時に描き直す
+let openMine = false; // 次に食堂を開いた時、自分の食事を開く
+const partShort = (name) => (name === '有酸素' ? '走' : String(name || '').slice(0, 1));
+function renderGym(side0 = 'gym') {
+  const eat = side0 === 'food';
   const cloudMode = cloud.enabled && !!cloud.user();
-  let members = [];
-  let loading = cloudMode;
+  const warm = cloudMode && field.uid === cloud.user().id && Date.now() - field.at < 10 * 60e3;
+  let members = warm ? mergeField(field.gym, food.S.rows) : [];
+  let loading = cloudMode && !warm;
   let loadError = '';
   let mine = null;
   if (!cloudMode) {
@@ -660,24 +703,58 @@ function renderGym() {
     } catch (e) { if (e.missing) cheersOff = true; }
     drawCheerBtn();
   }
+  // 食堂: 今日どれだけ食べたか（自分だけに見える）。押すと下の内訳へ
+  const mineBtn = h('button', { class: 'cheer-badge', hidden: true, onclick: () => mineBox.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' }) });
   const head = h('div', { class: 'gym-head' },
-    h('b', {}, '今日のジム'),
-    h('span', { class: 'count' }, '直近24時間・公開中 ', countEl, ' 人'),
-    cheerBtn);
-  const stage = h('div', { class: 'gym-stage' });
+    h('b', {}, eat ? '今日の食堂' : '今日のジム'),
+    h('span', { class: 'count' }, eat ? '24時間で ' : '直近24時間・公開中 ', countEl, ' 人'),
+    eat ? mineBtn : cheerBtn);
+  // 食堂がある時は、見出しの行をなくして、細いタブの行に人数と札をまとめる（ステージを広く使う）
+  function placeHead() {
+    head.hidden = food.S.on;
+    const chip = eat ? mineBtn : cheerBtn;
+    if (food.S.on) { if (chip.parentNode !== $('#lens-side')) fill($('#lens-side'), chip); } else if (chip.parentNode !== head) head.append(chip);
+    $('#lens-gym').textContent = loading ? '' : `${members.filter((m) => m.gym !== false).length}人`;
+    $('#lens-eat').textContent = loading || !food.S.loaded ? '' : `${members.filter((m) => m.meals?.length).length}人`;
+  }
+  const askBox = h('div', {}); // 届いた仲間の申請
+  const stage = h('div', { class: 'gym-stage' + (eat ? ' eat' : '') });
+  const sign = eat ? [h('div', { class: 'warm' }), h('div', { class: 'noren', 'aria-hidden': 'true' }, ...'筋肉もりもり食堂'.split('').map((c) => h('span', {}, c)))] : [];
   const info = h('div', { class: 'gym-info' });
   const note = h('p', { class: 'muted small', style: 'padding:0 16px;margin:0' });
-  const cta = h('div', { class: 'gym-cta', style: 'display:flex;gap:8px' },
+  const mineBox = h('div', { class: 'pad', style: 'padding-top:0' }); // 食堂: 今日の合計（自分だけに見える）
+  const cta = eat ? h('div', { class: 'gym-cta' }, h('a', { class: 'btn primary lg block', href: '#/meal' }, '食事を記録')) : h('div', { class: 'gym-cta', style: 'display:flex;gap:8px' },
     h('button', { class: 'btn lg', style: 'flex:1', onclick: () => openCommentSheet() }, 'ひとこと'),
     h('button', { class: 'btn primary lg', style: 'flex:2.4', onclick: () => goRecord() }, 'トレーニングを記録'));
-  view.append(head, stage, info, note, cta);
+  view.append(head, askBox, stage, info, eat ? mineBox : note, cta);
 
   let bubbleTimer = 0;
   let bag = [];
   let shown = [];
   function pageMembers() { return members.slice(page * PER_PAGE, (page + 1) * PER_PAGE); }
 
+  let myGoal = null;
+  function drawMine() {
+    mineBtn.hidden = !food.S.joined;
+    if (!food.S.joined) { fill(mineBox); return; }
+    const t = dayKey(Date.now());
+    const list = (food.me()?.meals || []).filter((m) => !m.gone && dayKey(m.eaten_at) === t);
+    fill(mineBox, food.todayCard(list, myGoal));
+    fill(mineBtn, '自分 ', h('b', {}, comma(list.reduce((a, m) => a + (m.kcal || 0), 0))), myGoal?.k ? ` / ${comma(myGoal.k)}` : ' kcal');
+  }
+  if (eat) food.goal().then((g) => { myGoal = g; drawMine(); }).catch(() => {});
+  // 主役にする記録がある人（ジム=トレーニング、食堂=食事）。無い人も同じ場所に、うすく残る
+  const active = (m) => (eat ? m.meals?.length > 0 : m.gym !== false);
+  const sayOf = (m) => (eat ? (m.meals?.length ? `${m.meals[0].name || '食事を記録'}${m.meals[0].kcal == null ? '' : ` ${comma(m.meals[0].kcal)}kcal`}` : null) : m.comment);
+  function badgeEl(m, x) {
+    if (!food.S.on || !active(m)) return null;
+    const cls = 'mark' + (x > 75 ? ' right' : '');
+    if (eat) return h('span', { class: cls }, food.thumb(m.meals[0]), m.meals.length > 1 ? h('i', { class: 'n' }, String(m.meals.length)) : null);
+    return m.contentVisible && m.menu.length ? h('span', { class: cls }, h('i', { class: 'th' }, partShort(m.menu[0][0]))) : null;
+  }
+
   function drawNote() {
+    if (eat) { drawMine(); return; }
     const meShown = members.some((m) => m.me);
     note.textContent = !state.privacy.join
       ? 'あなたは非公開です（ジムには表示されません）。設定の公開設定で変更できます。'
@@ -685,25 +762,29 @@ function renderGym() {
     if (!cloudMode) note.textContent += ' ほかの人は見本（架空）です。ログインすると本物の共有ジムになります。';
   }
   function drawStage() {
-    countEl.textContent = loading ? '…' : String(members.length);
+    countEl.textContent = loading ? '…' : String(members.filter(active).length);
+    placeHead();
+    fill(askBox, cloudMode && food.S.on ? food.askCard((ok) => { drawStage(); if (ok) refresh(); }) : null);
     if (page >= pages()) page = pages() - 1;
-    fill(stage);
+    fill(stage, ...sign);
+    if (eat) cta.hidden = !food.joinedOrLoading(); // 案内の「食堂に入る」に重ねない
     // ポスター（読めるテキストとして配置）
     POSTER_X.forEach((x, i) => stage.append(posterEl(POSTERS[i], x)));
     const list = pageMembers();
     if (loading) stage.append(h('div', { class: 'empty gym-empty' }, h('b', {}, '読み込み中…')));
     else if (loadError) stage.append(h('div', { class: 'empty gym-empty' }, h('b', {}, '読み込めませんでした'), loadError, h('br'), h('button', { class: 'btn', style: 'margin-top:8px', onclick: refresh }, 'もう一度')));
-    else if (!list.length) stage.append(h('div', { class: 'empty gym-empty' }, h('b', {}, 'まだ誰もいません'), '記録を保存して公開すると、ここに表示されます。'));
+    else if (eat && !food.joinedOrLoading()) stage.append(food.welcome(refresh));
+    else if (!list.length) stage.append(h('div', { class: 'empty gym-empty' }, h('b', {}, 'まだ誰もいません'), eat ? '食事を記録すると、24時間ここに表示されます。' : '記録を保存して公開すると、ここに表示されます。'));
     // 奥（上）の人から置き、手前の人が前に重なるようにする
     list.map((m, i) => [m, posOf(i)]).sort((a, b) => a[1][1] - b[1][1]).forEach(([m, [x, y]]) => {
-      const label = `${m.nameVisible ? m.name : 'トレーニー'}、${m.title}、${agoLabel(m.recordedMinAgo)}${m.isFriend ? '、友達' : ''}`;
-      const b = h('button', { class: 'slot' + (m.me ? ' me' : '') + (m.isFriend ? ' friend' : ''), style: `left:${x}%;top:${y}%`, 'aria-pressed': String(selected === m.id), 'aria-label': label, onclick: () => { selected = m.id; drawStage(); openMember(m); } },
-        flameEl(m.cheersGot), charEl({ ...m.look, pose: poseOf(m) }, 'gym', { label }), itemsEl(m.cheersSent), cheerTag(m, x));
+      const label = `${m.nameVisible ? m.name : 'トレーニー'}、${m.title}、${eat ? `食事${m.meals?.length || 0}` : m.gym === false ? 'トレーニングはまだ' : agoLabel(m.recordedMinAgo)}${m.isFriend ? '、仲間' : ''}`;
+      const b = h('button', { class: 'slot' + (m.me ? ' me' : '') + (m.isFriend ? ' friend' : '') + (active(m) ? '' : ' off') + (m.gym && m.meals.length ? ' both' : ''), style: `left:${x}%;top:${y}%`, 'aria-pressed': String(selected === m.id), 'aria-label': label, onclick: () => { selected = m.id; drawStage(); openMember(m); } },
+        eat ? null : flameEl(m.cheersGot), charEl({ ...m.look, pose: poseOf(m) }, 'gym', { label }), eat ? null : itemsEl(m.cheersSent), badgeEl(m, x), cheerTag(m, x));
       stage.append(b);
     });
     drawBubbles();
     fill(info, 
-      h('span', {}, reduceMotion() ? '吹き出しは手動で切替' : '吹き出しは20秒ごとに交代'),
+      h('span', {}, food.S.on ? '24時間以内に記録した人が、ここに立ちます' : reduceMotion() ? '吹き出しは手動で切替' : '吹き出しは20秒ごとに交代'),
       reduceMotion() && candidates().length > 3 ? h('button', { class: 'btn', style: 'min-height:36px', onclick: () => { rotate(); } }, '次の吹き出し') : null,
       pages() > 1 ? h('div', { class: 'pager' },
         h('button', { class: 'btn', 'aria-label': '前のページ', disabled: page === 0, onclick: () => { page--; bag = []; rotate(); drawStage(); } }, '‹'),
@@ -714,13 +795,17 @@ function renderGym() {
   }
   // 「応援が来ている」札。自分は未読があれば強調。人数は出さない（もらった数の差を見せない）
   function cheerTag(m, x) {
+    if (eat) {
+      const c = m.me ? food.me()?.unread || 0 : 0;
+      return c ? h('span', { class: 'cheer-tag new' + (reduceMotion() ? '' : ' bob') + (x > 75 ? ' left' : '') }, `コメント ${c}`) : null;
+    }
     const n = m.me ? unread() : 0;
     const got = m.cheersGot | 0;
     if (!n && !got) return null;
     return h('span', { class: 'cheer-tag' + (n ? ' new' : '') + (n && !reduceMotion() ? ' bob' : '') + (x > 75 ? ' left' : '') },
       n ? `応援が来た！${n}` : '頑張れー！');
   }
-  const candidates = () => pageMembers().filter((m) => m.comment);
+  const candidates = () => pageMembers().filter(sayOf);
   // 同時に3人まで（依頼者指示）。吹き出し同士が重ならない位置の人だけを組み合わせる。
   // シャッフルバッグで順番に回し、直前に出た人は続けない
   const MAX_BUBBLES = 3;
@@ -758,12 +843,12 @@ function renderGym() {
     const list = pageMembers();
     shown.forEach((id) => {
       const i = list.findIndex((m) => m.id === id);
-      if (i < 0) return;
+      if (i < 0 || !sayOf(list[i])) return;
       const [x, y] = posOf(i);
       const top = `calc(${y}% - 52px)`;
       stage.append(h('div', { class: 'bubble-tail', style: `left:${x}%;top:${top}` }));
       // 利用者の入力は textContent で入れる（HTMLとして実行しない）
-      stage.append(h('div', { class: 'bubble', style: `left:clamp(70px, ${x}%, calc(100% - 70px));top:calc(${top} - 2px)` }, list[i].comment));
+      stage.append(h('div', { class: 'bubble', style: `left:clamp(70px, ${x}%, calc(100% - 70px));top:calc(${top} - 2px)` }, sayOf(list[i])));
     });
   }
   function schedule() {
@@ -780,11 +865,13 @@ function renderGym() {
     .sort((a, b) => b.createdAt - a.createdAt)[0];
   async function refresh() {
     if (!cloudMode) return;
+    const asked = new Set(food.S.sent); // 前から申請中だった人
+    const eats = food.load(); // 食事は並行して読む。ジムの表示は待たせない
     try {
       const rows = await cloud.gymNow();
-      await loadCheers(); // 「応援が来た」の札を一緒に出す
+      if (!eat) await loadCheers(); // 「応援が来た」の札を一緒に出す
       const lm = localMine();
-      members = rows.map((r) => ({
+      const people = rows.map((r) => ({
         id: r.workout_id, me: r.is_me, name: r.display_name, nameVisible: true, contentVisible: r.entries != null,
         title: titleName(r.title_id), recordedMinAgo: Math.max(0, Math.floor((Date.now() - Date.parse(r.recorded_at)) / 60000)),
         comment: r.is_me && lm ? (store.commentAlive(lm) ? lm.comment : null) : r.comment ? String(r.comment).slice(0, 40) : null,
@@ -794,19 +881,33 @@ function renderGym() {
         look: r.is_me ? myLook() : safeLook(r.look),
       }));
       // サーバーにまだ届いていない自分の記録も、この端末では表示する
-      if (!members.some((m) => m.me) && state.privacy.join && lm) {
-        members.push({ id: 'me', me: true, name: state.profile.name, nameVisible: true, contentVisible: true, title: titleName(state.profile.title),
+      if (!people.some((m) => m.me) && state.privacy.join && lm) {
+        people.push({ id: 'me', me: true, name: state.profile.name, nameVisible: true, contentVisible: true, title: titleName(state.profile.title),
           recordedMinAgo: Math.max(0, Math.floor((Date.now() - lm.createdAt) / 60000)), comment: store.commentAlive(lm) ? lm.comment : null, menu: menuOf(store.entriesOfDay(lm.date)), nice: 0, look: myLook() });
       }
       // 自分を先頭に（ページ1に必ず入れる）
-      members.sort((a, b) => (b.me ? 1 : 0) - (a.me ? 1 : 0));
+      people.sort((a, b) => (b.me ? 1 : 0) - (a.me ? 1 : 0));
+      field = { uid: cloud.user()?.id, gym: people, at: Date.now() };
+      members = mergeField(people, food.S.rows);
       loadError = '';
     } catch (e) {
       loadError = e.message;
     }
-    loading = false;
-    if (showMyBubble || !members.some((m) => shown.includes(m.id))) rotate();
-    if (!sheetStack.length) drawStage();
+    const show = () => {
+      if (!stage.isConnected) return;
+      loading = false;
+      if (showMyBubble || !members.some((m) => shown.includes(m.id))) rotate();
+      if (!sheetStack.length) drawStage();
+      else livePane?.draw();
+    };
+    if (!eat) show();
+    await eats;
+    if (loadError || !stage.isConnected) { show(); return; }
+    members = mergeField(field.gym, food.S.rows);
+    const joined = members.find((m) => asked.has(m.id) && m.isFriend);
+    if (joined) { food.S.sent.delete(joined.id); toast(`${joined.name}さんと仲間になりました`); }
+    show();
+    if (eat && openMine && members.some((m) => m.me)) { openMine = false; openMember(members.find((m) => m.me)); }
   }
   rotate();
   drawStage();
@@ -817,6 +918,8 @@ function renderGym() {
     cleanup.push(() => clearInterval(iv));
   }
   cleanup.push(() => clearInterval(bubbleTimer));
+  fieldApi = { refresh, eat };
+  cleanup.push(() => { fieldApi = null; fill($('#lens-side')); });
 
   // もらった応援の一覧（開いたら既読にする）
   function openCheers() {
@@ -882,13 +985,39 @@ function renderGym() {
     let tab = 'comment';
     let busy = false;
     let pub = null; // みんなに見える応援（サーバーに機能が無い・取れない時は null のまま出さない）
-    if (cloudMode && !cheersOff && /^[0-9a-f-]{36}$/i.test(String(m.id))) {
+    let side = side0; // シートで見せている側（gym / food）
+    let pane = null;
+    if (cloudMode && !cheersOff && m.gym !== false && /^[0-9a-f-]{36}$/i.test(String(m.id))) {
       cloud.cheersFor(m.id).then((rows) => { pub = rows || []; draw(); }).catch((e) => { if (e.missing) cheersOff = true; });
     }
-    const body = h('div', { class: 'sheet-body' });
-    const sh = openSheet({ title: m.nameVisible ? m.name : 'トレーニー', body, expandable: false, onClose: () => { selected = null; drawStage(); } });
+    const both = cloudMode && food.S.on; // トレーニングと食事を、同じシートの中で行き来する
+    const body = h('div', { class: 'food-pane' });
+    const swap = h('div', { class: 'swap', hidden: !both });
+    const foot = h('div', { class: 'sheet-foot say-foot', hidden: true });
+    const sh = openSheet({ title: m.nameVisible ? m.name : 'トレーニー', body: h('div', { class: 'sheet-body' }, swap, body), foot, expandable: false, onClose: () => { pane?.stop(); livePane = null; selected = null; drawStage(); } });
     sh.sheet.style.height = 'auto';
-    sh.sheet.style.maxHeight = '80dvh';
+    if (m.contentVisible && m.menu.length && both) tab = 'training';
+    // 開いている間に更新されても、いつも最新のその人を見る
+    const cur = () => members.find((x) => x.id === m.id || (m.eat && x.eat?.id === m.eat.id)) || m;
+    const person = { id: m.eat?.id || (m.me ? cloud.user()?.id : null), me: !!m.me, name: m.nameVisible ? m.name : 'トレーニー', isFriend: m.isFriend,
+      locked: m.eat || m.me ? '' : m.isFriend ? 'まだ食堂に入っていません。声をかけてみましょう。' : '食事は、仲間どうしだけに見えます。' };
+    // まだ仲間でない人: 押すだけで申請できる
+    if (both && !m.me && !m.isFriend && m.gym !== false) person.ask = () => food.buddyButton(m, (r) => { if (r === 'friend') { sh.close(); refresh(); } else if (side === 'gym') draw(); else pane?.draw(); });
+    function turn(to) {
+      side = to;
+      pane?.stop();
+      pane = livePane = null;
+      foot.hidden = true;
+      fill(body);
+      sh.sheet.classList.toggle('eat', both && side === 'food');
+      sh.sheet.classList.toggle('train', both && side === 'gym');
+      sh.sheet.style.maxHeight = side === 'food' ? '90dvh' : '80dvh';
+      fill(swap, ...[['gym', 'トレーニング'], ['food', '食事']].map(([k, t]) => h('button', { type: 'button', class: k, 'aria-pressed': String(side === k), onclick: () => { if (side !== k) turn(k); } }, t)));
+      if (side === 'gym') { draw(); return; }
+      pane = livePane = food.mealPane({ person, el: body, foot, sheet: () => sh, gym: () => cur().gym !== false, getMeals: () => (cur().meals || []).filter((x) => !x.gone),
+        range: () => [new Date(Date.now() - 48 * 3600e3), new Date(Date.now() + 3600e3)], onChange: refresh });
+      if (m.me && food.me()?.unread) cloud.markMealTalkRead().then(() => { if (food.me()) food.me().unread = 0; drawLensBadge(); }).catch(() => {});
+    }
     async function nice() {
       if (!cloudMode) { m.niced = !m.niced; m.nice += m.niced ? 1 : -1; draw(); return; }
       if (busy) return;
@@ -921,6 +1050,15 @@ function renderGym() {
       } catch (e) { toast(e.message, true); }
     }
     function draw() {
+      if (side !== 'gym') return;
+      if (m.gym === false) { // 食堂にだけいる仲間
+        fill(body, h('div', { class: 'member' },
+          h('div', { class: 'portrait' }, charEl(m.look, 'detail', { label: 'キャラクター', fit: 130 })),
+          h('div', {}, h('h3', {}, person.name), h('div', { class: 'title-badge', style: 'margin:4px 0' }, m.title), bodyTags(m.look))),
+        h('div', { class: 'card muted', style: 'margin-top:12px' }, '今日のトレーニングはまだです。'),
+        m.me ? h('a', { class: 'btn primary block', href: '#/record', style: 'margin-top:12px' }, 'トレーニングを記録') : food.nudge(person));
+        return;
+      }
       fill(body, 
         h('div', { class: 'member' },
           h('div', { class: 'portrait' }, charEl(m.look, 'detail', { label: 'キャラクター', fit: 130 })),
@@ -929,6 +1067,7 @@ function renderGym() {
             h('div', { class: 'title-badge', style: 'margin:4px 0' }, m.title),
             h('div', { class: 'muted small' }, agoLabel(m.recordedMinAgo)),
             bodyTags(m.look))),
+        person.ask ? person.ask() : null,
         h('div', { class: 'seg', role: 'tablist', style: 'margin:12px 0' },
           h('button', { role: 'tab', 'aria-selected': String(tab === 'comment'), onclick: () => { tab = 'comment'; draw(); } }, 'ひとこと'),
           h('button', { role: 'tab', 'aria-selected': String(tab === 'training'), onclick: () => { tab = 'training'; draw(); } }, 'トレーニング'),
@@ -967,7 +1106,7 @@ function renderGym() {
           h('button', { class: 'btn ghost', style: 'flex:1', onclick: doReport }, '通報')),
       );
     }
-    draw();
+    turn(side);
   }
 }
 
@@ -2037,7 +2176,7 @@ function renderSettings() {
   view.append(h('div', { class: 'pad stack' },
     h('div', { class: 'list' },
       h('a', { href: '#/settings/character' }, h('span', {}, 'キャラクター設定'), h('span', { class: 'v' }, `タイプ: ${state.profile.look.type === 'female' ? '女性' : '男性'} ›`)),
-      cloud.enabled && cloud.user() ? h('a', { href: '#/settings/friends' }, h('span', {}, '友達'), h('span', { class: 'v' }, '紹介してジム仲間を増やす ›')) : null,
+      cloud.enabled && cloud.user() ? h('a', { href: '#/settings/friends' }, h('span', {}, '仲間'), h('span', { class: 'v' }, '申請を見る・誘う ›')) : null,
       ...accountRows()),
     h('h2', { class: 'sec' }, '記録のデータ', h('small', {}, cloud.user() ? 'クラウドに保存（この端末にも控え）' : 'この端末のブラウザだけに保存')),
     dataCard(),
@@ -2249,40 +2388,43 @@ function renderFriends() {
   let missing = false;
   function draw() {
     const url = code ? location.origin + location.pathname + '#/invite/' + code : '';
+    const asks = food.S.on ? food.askCard((ok) => { draw(); if (ok) reload(); }) : null;
     fill(box,
-      h('h2', { class: 'sec' }, '友達を紹介する'),
-      h('p', { class: 'small muted', style: 'margin:0' }, 'このリンクを開いた人と、お互いに「友達」になります。何人にでも送れます。'),
-      h('div', { class: 'card stack' },
-        code ? h('p', { class: 'small', style: 'margin:0;word-break:break-all' }, url) : h('p', { class: 'small muted', style: 'margin:0' }, '読み込み中…'),
-        h('button', { class: 'btn primary lg block', disabled: !code, onclick: () => shareInvite(url) }, 'リンクを送る')),
-      h('h2', { class: 'sec' }, '友達一覧', h('small', {}, friends.length ? `${friends.length}人` : '')),
+      asks,
+      h('h2', { class: 'sec' }, '仲間を増やす'),
+      food.S.on ? h('div', { class: 'card way' }, h('b', {}, 'ジムにいる人'), h('p', {}, 'その人を押して「仲間になる」。相手がOKすると仲間です。'), h('a', { class: 'btn block', href: '#/gym' }, 'ジムへ行く')) : null,
+      h('div', { class: 'card way' }, h('b', {}, 'まだアプリを使っていない人'), h('p', {}, 'リンクを送ります。開いて登録した人とは、申請なしで仲間になります。'),
+        h('button', { class: 'btn primary block', disabled: !code, onclick: () => shareInvite(url) }, 'リンクを送る')),
+      h('h2', { class: 'sec' }, '仲間の一覧', h('small', {}, friends.length ? `${friends.length}人` : '')),
       ...(loading ? [h('div', { class: 'card muted' }, '読み込み中…')]
         : missing ? [h('div', { class: 'empty' }, h('b', {}, 'この機能はまだ使えません'))]
-        : friends.length ? friends.map((f) => h('div', { class: 'card', style: 'display:flex;align-items:center;gap:10px' },
-            charEl(safeLook(f.look), 'detail', { animate: false, label: f.display_name, fit: 56 }),
+        : friends.length ? friends.map((f) => h('div', { class: 'card buddy-row' },
+            headThumb(safeLook(f.look)),
             h('div', { style: 'flex:1' }, h('div', {}, f.display_name), h('div', { class: 'small muted' }, titleName(f.title_id))),
-            h('button', { class: 'btn ghost small-btn', onclick: () => removeFriend(f) }, '友達をやめる')))
-        : [h('div', { class: 'empty' }, h('b', {}, 'まだ友達はいません'), 'リンクを送って、ジム仲間を紹介しましょう。')]));
+            h('button', { class: 'btn ghost small-btn', onclick: () => removeFriend(f) }, '仲間をやめる')))
+        : [h('div', { class: 'card muted' }, 'まだ仲間はいません。')]));
   }
   async function shareInvite(url) {
-    const text = '一緒に筋肉モリモリジムで続けよう！このリンクから友達になれます。';
+    const text = '一緒に筋肉モリモリジムで続けよう！このリンクから仲間になれます。';
     try {
       if (navigator.share) { await navigator.share({ title: '筋肉モリモリジム', text, url }); return; }
     } catch (e) { if (e.name === 'AbortError') return; }
     try { await navigator.clipboard.writeText(url); toast('リンクをコピーしました'); } catch (e) { toast('コピーできませんでした', true); }
   }
   async function removeFriend(f) {
-    const ok = await confirmDialog('友達をやめる', `${f.display_name} さんを友達から外します。`, [{ label: 'やめる', value: null }, { label: '外す', value: true, primary: true }]);
+    const ok = await confirmDialog('仲間をやめる', `${f.display_name} さんを仲間から外します。お互いの食事は見えなくなります。`, [{ label: 'やめる', value: null }, { label: '外す', value: true, primary: true }]);
     if (!ok) return;
     try {
       await cloud.unfriend(f.friend_id);
       friends = friends.filter((x) => x.friend_id !== f.friend_id);
       draw();
-      toast('友達から外しました');
+      toast('仲間から外しました');
     } catch (e) { toast(e.message, true); }
   }
+  const reload = async () => { try { friends = (await cloud.myFriends()) || []; } catch (e) {} draw(); };
   draw();
   (async () => {
+    if (food.S.on) await food.load();
     try { code = await cloud.myInviteCode(); } catch (e) { if (e.missing) missing = true; }
     try { friends = (await cloud.myFriends()) || []; } catch (e) { if (e.missing) missing = true; }
     loading = false;
@@ -2298,7 +2440,9 @@ const MAIL_KEY = 'kmg2.auth.email';
 const savedMail = () => { try { return localStorage.getItem(MAIL_KEY) || ''; } catch (e) { return ''; } };
 const rememberMail = (mail, on) => { try { on && mail ? localStorage.setItem(MAIL_KEY, mail) : localStorage.removeItem(MAIL_KEY); } catch (e) {} };
 
+let loggingIn = false; // ログインが通ってから画面が切り替わるまで
 function renderAuth() {
+  loggingIn = false;
   let mode = savedMail() ? 'login' : 'signup'; // signup | login | forgot | sent
   let sentTo = savedMail();
   let remember = true; // 初期はオン。切ると次回から空欄で開く
@@ -2314,7 +2458,10 @@ function renderAuth() {
     const btn = h('button', { class: 'btn primary lg block' });
     const run = async (fn) => {
       btn.disabled = true;
-      try { await fn(); } catch (e) { draw(e.message, true); } finally { btn.disabled = false; }
+      const label = btn.textContent;
+      if (mode === 'login') btn.textContent = 'ログインしています…';
+      else if (mode !== 'sent') btn.textContent = '送信しています…';
+      try { await fn(); } catch (e) { draw(e.message, true); } finally { btn.disabled = false; if (!loggingIn) btn.textContent = label; }
     };
     if (mode === 'sent') {
       body.append(h('h2', { class: 'sec' }, '確認メールを送りました'),
@@ -2356,7 +2503,7 @@ function renderAuth() {
         h('p', { class: 'small muted', style: 'margin:0' }, '登録後に届く確認メールのリンクを開いてください。ログイン状態はこの端末に保持されます（共有の端末では使い終わったらログアウトしてください）。'));
     } else if (mode === 'login') {
       btn.textContent = 'ログイン';
-      btn.onclick = () => valid() && run(async () => { sentTo = email.value.trim(); await cloud.signIn(sentTo, pw.value); rememberMail(sentTo, remember); });
+      btn.onclick = () => valid() && run(async () => { sentTo = email.value.trim(); loggingIn = true; try { await cloud.signIn(sentTo, pw.value); } catch (e) { loggingIn = false; throw e; } rememberMail(sentTo, remember); });
       body.append(h('button', { class: 'btn ghost block', onclick: () => { sentTo = email.value.trim(); mode = 'forgot'; draw(); } }, 'パスワードを忘れた'),
         h('p', { class: 'small muted', style: 'margin:0' }, '一度ログインすれば、ログアウトするまでこの端末では入力なしで開けます。パスワードはブラウザの「パスワードを保存しますか？」で保存すると、次から自動で入ります。'));
     } else {
@@ -2366,7 +2513,13 @@ function renderAuth() {
     wrap.append(hero, body);
     if (msg && mode !== 'forgot') pw.value = '';
   }
-  draw(!cloud.ready() ? 'サーバーに接続できません。通信を確認して、ページを読み込み直してください' : '', !cloud.ready());
+  draw();
+  // 接続の準備は裏で進む。だめだった時だけ知らせる（入力中の内容は消さない）
+  cloud.init().then(() => {
+    if (cloud.ready() || !wrap.isConnected) return;
+    const n = wrap.querySelector('form [role="status"]');
+    if (n) { n.className = 'err'; n.textContent = 'サーバーに接続できません。通信を確認して、ページを読み込み直してください'; }
+  });
 }
 
 function renderPasswordReset() {
@@ -2400,6 +2553,7 @@ store.setProfileSource(profileRow);
 
 // ログイン直後: 記録とプロフィールを取り込み、ログインなしの記録があれば移すか確認
 let afterLoginRunning = false;
+let loadedUser = null; // クラウドから読み込み済みの利用者
 async function afterLogin() {
   const u = cloud.user();
   if (!u || afterLoginRunning) return;
@@ -2413,6 +2567,7 @@ async function afterLogin() {
     state.userId = u.id;
     store.setUser(u.id);
     const [prof] = await Promise.all([cloud.fetchProfile(), store.pull()]);
+    loadedUser = u.id;
     if (prof) {
       const { stages, ...look } = prof.look || {};
       state.profile = { name: prof.display_name, look: { ...DEFAULT_LOOK, stages: undefined, frame: undefined, ...look }, title: prof.title_id };
@@ -2430,7 +2585,7 @@ async function afterLogin() {
         [{ label: 'あとで', value: null }, { label: '移す', value: true, primary: true }]);
       if (ok) toast(`${store.migrateGuest()} 件の記録を移しました`);
     }
-    await store.flush();
+    store.flush(); // 送信は裏で行い、画面を待たせない
   } catch (e) {
     toast('クラウドから読み込めませんでした: ' + e.message, true);
   } finally {
@@ -2452,6 +2607,9 @@ async function logout() {
   if (uid) store.clearUserCache(uid); // 別の人に前の記録を見せない
   try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
   store.setUser(null);
+  food.reset();
+  field = { uid: null, gym: [], at: 0 };
+  loadedUser = null;
   const keep = { demo: state.demo };
   state = { ...fresh(), ...keep };
   persist();
@@ -2504,18 +2662,68 @@ store.onSync((st) => {
   pill.classList.toggle('warn', !!st.conflicts || st.state === 'error');
 });
 
+// 画面に出している内容の目印。クラウドから読んで変わった時だけ描き直す
+const viewStamp = () => JSON.stringify([state.onboarded, state.profile, state.privacy, store.listWorkouts().map((w) => [w.id, w.updatedAt, w.version]), store.listBody()]);
+// 入力中・シートを開いている時は描き直さない（記録や入力が消えたように見えるため）
+const busyNow = () => sheetStack.length > 0 || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+async function refreshFromCloud(before = viewStamp()) {
+  await afterLogin();
+  if (!cloud.user()) { store.setUser(null); route(); return; }
+  if (viewStamp() !== before && !busyNow()) route();
+}
+
+/* ---------- 食堂（食事の記録） ---------- */
+const partName = (ex) => PART_FILTERS.find((q) => q.id === ex.part)?.name || '';
+const food = createFood({
+  h, fill, view, toast, charEl, headThumb, openSheet, confirmDialog, safeLook, myLook, titleName, whenLabel, menuOf, cloud, store, reduceMotion, partName, partShort,
+  partsOf: (entries) => [...new Set((entries || []).map((e) => partName(store.exById(e.exId, e))))].filter(Boolean),
+  myName: () => state.profile.name,
+  go: (hash) => { if (location.hash === hash) route(); else location.hash = hash; },
+  refresh: () => fieldApi?.refresh(),
+  openMe: () => { openMine = true; if (fieldApi?.eat) fieldApi.refresh(); else location.hash = '#/shokudo'; },
+  // 食堂がサーバーに入っているかが分かった時・コメントが届いた時に、上のタブへ反映する
+  onSwitch: () => {
+    const path = location.hash.replace(/^#/, '') || '/gym';
+    if (!food.S.on && (FOOD_PATHS.includes(path) || path === '/team')) { location.hash = '#/gym'; return; }
+    if (!$('#top').hidden && (PAIR[path] || FOOD_PATHS.includes(path) || path === '/team')) $('#lens').hidden = !food.S.on;
+    $('#nav-team').hidden = !food.S.on;
+    drawLensBadge();
+  },
+});
+
 async function boot() {
+  let early = false;
   if (cloud.enabled) {
-    await cloud.init();
+    // 前にログインした端末なら、控えの記録で先に画面を出す。サーバーの確認と最新の取り込みは裏で行う
+    const u = cloud.rememberedUser?.();
+    const connecting = cloud.init(); // 画面を出す前に接続を始めておく（ジムの読み込みはこれを待つ）
+    early = !!u && state.userId === u.id && state.onboarded;
+    const quick = early || !u; // ログインしたことがない端末は、すぐログイン画面を出す
+    if (early) store.setUser(u.id);
+    const mailLink = /[?&](code|error)=/.test(location.search); // 確認メール・再設定のリンクから来た時は結果を待つ
+    if (quick && !mailLink) route();
+    else fill(view, h('div', { class: 'empty', style: 'padding-top:40vh' }, h('b', {}, '読み込んでいます…')));
+    const before = viewStamp();
+    let recovery = false;
     cloud.onAuth((event) => {
-      if (event === 'PASSWORD_RECOVERY') { location.hash = '#/auth/reset'; route(); return; }
-      if (event === 'SIGNED_IN') afterLogin().then(() => route());
-      if (event === 'SIGNED_OUT') route();
+      if (event === 'PASSWORD_RECOVERY') { recovery = true; location.hash = '#/auth/reset'; route(); return; }
+      // 画面に戻るたびにも SIGNED_IN が届くので、同じ人なら読み直さない（入力中の画面が閉じるのを防ぐ）
+      if (event === 'SIGNED_IN' && booted && cloud.user()?.id !== loadedUser) afterLogin().then(() => route());
+      if (event === 'SIGNED_OUT' && booted) route();
     });
-    if (cloud.user()) await afterLogin();
-    else store.setUser(null);
-  }
-  route();
+    let booted = false;
+    await connecting;
+    booted = true;
+    if (cloud.ready()) {
+      if (cloud.user()) {
+        if (early && !mailLink) refreshFromCloud(before);
+        else { await afterLogin(); if (!recovery) route(); }
+      } else {
+        store.setUser(null);
+        if (early || !quick || mailLink) route(); // ログインの期限が切れていた
+      }
+    } else if (!early) route();
+  } else route();
   // 画面に戻った時に送信待ちを再送
   document.addEventListener('visibilitychange', () => { if (!document.hidden) store.flushSoon(200); });
 }

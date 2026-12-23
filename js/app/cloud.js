@@ -5,13 +5,31 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { NG_MESSAGE, CONTACT_MESSAGE } from './ngwords.js';
 
 export const enabled = !!(SUPABASE_URL && SUPABASE_KEY);
-const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.116.0/+esm';
+// 外部の配信元から何本も取り寄せると遅いので、1ファイルにまとめて同梱（supabase-js 2.116.0・MIT）
+const LIB = '../vendor/supabase.js';
 let client = null;
 let session = null;
 const listeners = new Set();
 
+// 前回のログインの控え（supabase-js がこの端末に保存しているもの）。サーバーの確認を待たずに画面を出すために使う。
+// 記録の読み書きはすべてサーバーが本人確認するので、ここは表示の先出しだけに使う
+let remembered = null;
+export function rememberedUser() {
+  if (!enabled) return null;
+  try {
+    const ref = new URL(SUPABASE_URL).hostname.split('.')[0];
+    let raw = localStorage.getItem(`sb-${ref}-auth-token`) || '';
+    if (raw.startsWith('base64-')) raw = atob(raw.slice(7).replace(/-/g, '+').replace(/_/g, '/'));
+    const u = JSON.parse(raw || 'null')?.user;
+    remembered = u?.id ? { id: u.id, email: u.email } : null;
+  } catch (e) { remembered = null; }
+  return remembered;
+}
+
+let initing = null;
+export const init = () => (initing ||= connect());
 // 起動時に1回。確認メール・パスワード再設定のリンク（?code=）もここで処理される
-export async function init() {
+async function connect() {
   if (!enabled) return null;
   try {
     const { createClient } = await import(LIB);
@@ -20,11 +38,14 @@ export async function init() {
     });
     client.auth.onAuthStateChange((event, s) => {
       session = s;
+      if (s || event !== 'INITIAL_SESSION') remembered = null; // 本物の状態が分かったら控えは使わない
       adminFlag = null; // 別の人がログインしたら聞き直す
       listeners.forEach((f) => f(event, s));
     });
-    const { data } = await client.auth.getSession();
+    const { data, error } = await client.auth.getSession();
     session = data.session;
+    // 電波が無くて確認できなかっただけなら、ログアウト扱いにせず控えで続ける
+    if (session || !error || error.name !== 'AuthRetryableFetchError') remembered = null;
     // 確認リンクの ?code= を消して、画面の URL をきれいにする
     if (location.search.includes('code=')) history.replaceState(null, '', location.pathname + location.hash);
   } catch (e) {
@@ -34,7 +55,7 @@ export async function init() {
   return session;
 }
 export const ready = () => !!client;
-export const user = () => session?.user || null;
+export const user = () => session?.user || remembered;
 export const onAuth = (f) => listeners.add(f);
 
 const redirect = () => location.origin + location.pathname;
@@ -48,35 +69,37 @@ const jp = (e) => {
   if (/Failed to fetch|NetworkError|network/i.test(m)) return '通信できませんでした。電波の良い所でもう一度お試しください';
   return m;
 };
-const need = () => {
+// 起動直後は接続の準備を待ってから通信する（画面は先に出ている）
+const need = async () => {
+  if (!client && initing) await initing;
   if (!client) throw new Error('サーバーに接続できません（通信を確認してください）');
 };
 
 /* ---------- ログイン ---------- */
 export async function signUp(email, password) {
-  need();
+  await need();
   const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: redirect() } });
   if (error) throw new Error(jp(error));
   // 確認メールが必要な設定では session が null
   return { needsConfirm: !data.session };
 }
 export async function signIn(email, password) {
-  need();
+  await need();
   const { error } = await client.auth.signInWithPassword({ email, password });
   if (error) throw new Error(jp(error));
 }
 export async function resendConfirm(email) {
-  need();
+  await need();
   const { error } = await client.auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirect() } });
   if (error) throw new Error(jp(error));
 }
 export async function resetPassword(email) {
-  need();
+  await need();
   const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: redirect() });
   if (error) throw new Error(jp(error));
 }
 export async function updatePassword(password) {
-  need();
+  await need();
   const { error } = await client.auth.updateUser({ password });
   if (error) throw new Error(jp(error));
 }
@@ -87,20 +110,20 @@ export async function signOut(scope = 'local') {
 
 /* ---------- プロフィール ---------- */
 export async function fetchProfile() {
-  need();
+  await need();
   const { data, error } = await client.from('profiles').select('*').eq('user_id', user().id).maybeSingle();
   if (error) throw new Error(jp(error));
   return data;
 }
 export async function upsertProfile(p) {
-  need();
+  await need();
   const { error } = await client.from('profiles').upsert({ user_id: user().id, ...p }, { onConflict: 'user_id' });
   if (error) throw new Error(/ng_word/.test(error.message) ? NG_MESSAGE : jp(error));
 }
 
 /* ---------- 記録 ---------- */
 export async function fetchAll() {
-  need();
+  await need();
   const [w, b] = await Promise.all([
     client.from('workouts').select('*').order('record_date', { ascending: false }),
     client.from('body_records').select('*'),
@@ -111,7 +134,7 @@ export async function fetchAll() {
 }
 // 同じIDの再送は上書き（重複しない）。version が合わない時は 'version_conflict'
 export async function pushWorkout(row) {
-  need();
+  await need();
   const { data, error } = await client.from('workouts').upsert(row, { onConflict: 'id' }).select().single();
   if (error) {
     const err = new Error(jp(error));
@@ -123,37 +146,37 @@ export async function pushWorkout(row) {
   return data;
 }
 export async function fetchWorkout(id) {
-  need();
+  await need();
   const { data, error } = await client.from('workouts').select('*').eq('id', id).maybeSingle();
   if (error) throw new Error(jp(error));
   return data;
 }
 export async function pushBody(row) {
-  need();
+  await need();
   const { error } = await client.from('body_records').upsert({ user_id: user().id, ...row }, { onConflict: 'user_id,record_date' });
   if (error) throw new Error(jp(error));
 }
 
 /* ---------- 共有ジム ---------- */
 export async function gymNow() {
-  need();
+  await need();
   const { data, error } = await client.rpc('gym_now');
   if (error) throw new Error(jp(error));
   return data || [];
 }
 export async function toggleNice(workoutId) {
-  need();
+  await need();
   const { data, error } = await client.rpc('toggle_nice', { p_workout: workoutId });
   if (error) throw new Error(/rate_limited/.test(error.message) ? '少し時間をおいてください' : /not_available/.test(error.message) ? 'この記録は表示期限が過ぎました' : jp(error));
   return data[0];
 }
 export async function block(workoutId) {
-  need();
+  await need();
   const { error } = await client.rpc('block_by_workout', { p_workout: workoutId });
   if (error) throw new Error(jp(error));
 }
 export async function report(workoutId, reason) {
-  need();
+  await need();
   const { error } = await client.rpc('report_workout', { p_workout: workoutId, p_reason: reason || '' });
   if (error) throw new Error(/rate_limited/.test(error.message) ? '通報が多すぎます。時間をおいてください' : jp(error));
 }
@@ -175,7 +198,7 @@ const cheerJp = (e) => {
 };
 const missing = (e) => /Could not find the function|PGRST202/i.test(e.message || '');
 const cheerRpc = async (fn, args) => {
-  need();
+  await need();
   const { data, error } = await client.rpc(fn, args);
   if (error) { const err = new Error(cheerJp(error)); err.missing = missing(error); throw err; }
   return data;
@@ -204,7 +227,7 @@ const friendJp = (e) => {
   return jp(e);
 };
 const friendRpc = async (fn, args) => {
-  need();
+  await need();
   const { data, error } = await client.rpc(fn, args);
   if (error) { const err = new Error(friendJp(error)); err.missing = missing(error); throw err; }
   return data;
@@ -228,7 +251,7 @@ export async function isAdmin() {
 }
 export const forgetAdmin = () => (adminFlag = null);
 const adminRpc = async (fn, args) => {
-  need();
+  await need();
   const { data, error } = await client.rpc(fn, args);
   if (error) throw new Error(/forbidden/.test(error.message) ? '運営の権限がありません' : jp(error));
   return data;
@@ -240,3 +263,108 @@ export const adminSetSuspended = (userId, on) => adminRpc('admin_set_suspended',
 export const adminResolveReport = (reportId, status) => adminRpc('admin_resolve_report', { p_report: reportId, p_status: status });
 export const adminNgWords = () => adminRpc('admin_ng_words');
 export const adminNgWord = (word, add) => adminRpc('admin_ng_word', { p_word: word, p_add: add });
+
+/* ---------- 食堂（食事の記録） ----------
+ * supabase/shokudo.sql を入れるまでは missing が立ち、画面側はタブごと隠す（今までのジムだけで動く） */
+const foodErr = (e) => {
+  const m = e.message || '';
+  const err = new Error(/too_many_to_one/.test(m) ? '同じ人には1日10件までです' : /future_date/.test(m) ? '未来の時刻には記録できません'
+    : /bad_photo|mime|exceeded the maximum/i.test(m) ? 'この写真は保存できませんでした' : /not_available/.test(m) ? '相手が見つからないか、いまは送れません' : cheerJp(e));
+  err.missing = missing(e) || /PGRST205|Could not find the table/i.test(`${e.code} ${m}`);
+  return err;
+};
+const foodRpc = async (fn, args) => {
+  await need();
+  const { data, error } = await client.rpc(fn, args);
+  if (error) throw foodErr(error);
+  return data;
+};
+export const shokudoNow = () => foodRpc('shokudo_now');
+export const mealsOf = (owner, from, to) => foodRpc('meals_of', { p_owner: owner, p_from: from.toISOString(), p_to: to.toISOString() });
+export const firstMealOf = (owner) => foodRpc('first_meal_of', { p_owner: owner });
+export const mealTalk = (owner, from, to) => foodRpc('meal_talk', { p_owner: owner, p_from: from.toISOString(), p_to: to.toISOString() });
+export const sendMealComment = (mealId, to, text, kind) => foodRpc('send_meal_comment', { p_meal: mealId, p_to: to, p_text: text, p_kind: kind });
+export const removeMealComment = (id) => foodRpc('remove_meal_comment', { p_id: id });
+export const markMealTalkRead = () => foodRpc('mark_meal_talk_read');
+export const teamWeek = (from, to) => foodRpc('team_week', { p_from: from, p_to: to });
+export const reportShokudo = (mealId, commentId, reason) => foodRpc('report_shokudo', { p_meal: mealId, p_comment: commentId, p_reason: reason });
+// 仲間の申請
+export const askFriend = (workoutId) => foodRpc('ask_friend', { p_workout: workoutId });
+export const friendAsks = () => foodRpc('friend_ask_list');
+export const answerFriend = (id, ok) => foodRpc('answer_friend', { p_id: id, p_ok: ok });
+const ownRow = async (table, row) => {
+  await need();
+  const { error } = await client.from(table).upsert({ user_id: user().id, ...row }, { onConflict: 'user_id' });
+  if (error) throw foodErr(error);
+};
+export const joinShokudo = (shareWeek) => ownRow('shokudo_members', { share_week: shareWeek });
+export async function myShokudo() {
+  await need();
+  const { data, error } = await client.from('shokudo_members').select('*').eq('user_id', user().id).maybeSingle();
+  if (error) throw foodErr(error);
+  return data;
+}
+export async function leaveShokudo() {
+  await need();
+  const { error } = await client.from('shokudo_members').delete().eq('user_id', user().id);
+  if (error) throw foodErr(error);
+}
+// 1日の目安（身長・体重など）。本人だけが読める
+export async function fetchGoal() {
+  await need();
+  const { data, error } = await client.from('nutrition_goals').select('data').eq('user_id', user().id).maybeSingle();
+  if (error) throw foodErr(error);
+  return data?.data || {};
+}
+export const saveGoal = (data) => ownRow('nutrition_goals', { data });
+
+const thumbOf = (path) => path.replace(/\.jpg$/, '_s.jpg');
+export async function saveMeal(row, photo, thumb) {
+  await need();
+  const box = client.storage.from('meals');
+  if (photo) {
+    const path = `${user().id}/${crypto.randomUUID()}.jpg`;
+    const up = await Promise.all([box.upload(path, photo, { contentType: 'image/jpeg' }), box.upload(thumbOf(path), thumb, { contentType: 'image/jpeg' })]);
+    const bad = up.find((x) => x.error);
+    if (bad) throw foodErr(bad.error);
+    row = { ...row, photo_path: path };
+  }
+  const { data, error } = await client.from('meals').upsert(row, { onConflict: 'id' }).select().single();
+  if (error) {
+    if (photo) box.remove([row.photo_path, thumbOf(row.photo_path)]).catch(() => {});
+    throw foodErr(error);
+  }
+  return data;
+}
+export async function deleteMeal(meal) {
+  await need();
+  const { error } = await client.from('meals').delete().eq('id', meal.id);
+  if (error) throw foodErr(error);
+  if (!meal.photo_path) return;
+  // 同じ写真を使い回している記録がなければ、写真も消す
+  const { data } = await client.from('meals').select('id').eq('photo_path', meal.photo_path).limit(1);
+  if (data && !data.length) await client.storage.from('meals').remove([meal.photo_path, thumbOf(meal.photo_path)]);
+}
+// 写真は非公開の置き場にあるので、見てよい人にだけ期限つきの URL が出る。1時間は使い回す
+const signed = new Map();
+export async function mealPhotos(paths, small = false) {
+  const want = [...new Set(paths.filter(Boolean).map((p) => (small ? thumbOf(p) : p)))];
+  const ask = want.filter((p) => !(signed.get(p)?.until > Date.now()));
+  if (ask.length) {
+    await need();
+    const { data, error } = await client.storage.from('meals').createSignedUrls(ask, 3600);
+    if (error) throw foodErr(error);
+    for (const x of data) if (x.signedUrl) signed.set(x.path, { url: x.signedUrl, until: Date.now() + 50 * 60e3 });
+  }
+  return (path) => (path && signed.get(small ? thumbOf(path) : path)?.url) || '';
+}
+// AI コーチ。鍵はサーバー側にだけある。戻り値: { ok, reason }
+export async function reviewMeal(id) {
+  await need();
+  const { data, error } = await client.functions.invoke('meal-review', { body: { meal_id: id } });
+  if (!error) return { ok: !!data?.food, reason: data?.food ? '' : 'not_food', meal: data };
+  let reason = '';
+  try { reason = (await error.context.json()).error; } catch (e) { /* 受け口が未設置・電波なし */ }
+  return { ok: false, reason: reason || 'ai_off' };
+}
+export const forgetFood = () => signed.clear();

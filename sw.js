@@ -1,8 +1,8 @@
 // オフラインでも開けるようにする。常にネットの最新を優先し、つながらない時だけ保存済みの控えを使う。
-const CACHE = 'kmg-v30';
+const CACHE = 'kmg-v34';
 const CORE = [
-  './', './index.html', './css/app.css', './manifest.webmanifest',
-  './js/app/main.js', './js/app/data.js', './js/app/exercises.js', './js/app/store.js', './js/app/logo.js', './js/app/cloud.js', './js/app/config.js', './js/app/ngwords.js', './js/app/insights.js',
+  './', './index.html', './css/app.css', './css/food.css', './manifest.webmanifest',
+  './js/app/main.js', './js/app/data.js', './js/app/exercises.js', './js/app/store.js', './js/app/logo.js', './js/app/cloud.js', './js/app/config.js', './js/vendor/supabase.js', './js/app/ngwords.js', './js/app/insights.js', './js/app/foodui.js', './js/app/foodlogic.js',
   './js/art/character.js', './js/art/hair.js', './js/art/palette.js', './js/art/raster.js', './js/art/effects.js',
   './assets/gym-bg.webp', './assets/icon-192.png',
 ];
@@ -21,6 +21,11 @@ self.addEventListener('fetch', (e) => {
   // フォントと Supabase のライブラリ（cdn.jsdelivr.net）は控えを持つ。Supabase の通信そのものは控えない
   const font = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com' || url.hostname === 'cdn.jsdelivr.net';
   if (!sameOrigin && !font) return;
+  // 画像とライブラリは中身が変わらないので控えを先に使う（変えた時は CACHE の番号を上げる）
+  if (sameOrigin && /\/(assets|js\/vendor)\//.test(url.pathname)) {
+    e.respondWith(caches.match(req).then((r) => r || fetch(req)));
+    return;
+  }
   e.respondWith(
     fetch(req)
       .then((res) => {
