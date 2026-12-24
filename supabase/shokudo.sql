@@ -396,7 +396,10 @@ using (bucket_id = 'meals' and (name like (select auth.uid ())::text || '/%' or 
 
 /* ------------------------------------------------------------
  * 呼べるのはログイン中の利用者だけ。AI の回数はサーバー側の処理だけ
+ * 表も、本人が使う3つだけを開ける（行の範囲は上のポリシーが絞る）。残りは関数経由だけ
  * ------------------------------------------------------------ */
+revoke all on public.shokudo_members, public.nutrition_goals, public.meals, public.meal_comments, public.friend_asks, public.ai_usage from anon, authenticated;
+grant select, insert, update, delete on public.shokudo_members, public.nutrition_goals, public.meals to authenticated;
 do $$
 declare fn text;
 begin
@@ -411,6 +414,7 @@ begin
   revoke all on function public.make_friends (uuid, uuid) from public, anon, authenticated; -- 上の関数の中からだけ
   revoke all on function public.claim_ai (uuid, integer, integer) from public, anon, authenticated;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant all on public.shokudo_members, public.nutrition_goals, public.meals, public.meal_comments, public.friend_asks, public.ai_usage to service_role;
     grant execute on function public.claim_ai (uuid, integer, integer) to service_role;
   end if;
 end $$;

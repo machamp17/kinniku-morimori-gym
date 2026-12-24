@@ -17,12 +17,12 @@ await db.exec(`
   create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text, unique (bucket_id, name));
   alter table storage.objects enable row level security; grant usage on schema storage to authenticated, anon; grant all on storage.objects to authenticated, anon;
   insert into auth.users values ('${A}'), ('${B}'), ('${C}'), ('${X}');`);
+await db.exec(`alter default privileges in schema public grant all on tables to anon, authenticated, service_role; alter default privileges in schema public grant execute on functions to anon, authenticated, service_role; grant usage on schema public to authenticated, anon, service_role;`); // 本番と同じ、新しい表が最初から開いている状態
 await db.exec(schema);
 const before = JSON.stringify((await db.query(`select table_name, column_name, data_type from information_schema.columns where table_schema = 'public' order by 1, 2`)).rows);
 await db.exec(shokudo); await db.exec(shokudo);
 const after = (await db.query(`select table_name, column_name, data_type from information_schema.columns where table_schema = 'public' and table_name not in ('shokudo_members','nutrition_goals','meals','meal_comments','ai_usage','friend_asks') order by 1, 2`)).rows;
 ok('2回流しても壊れない・既存の表は変わらない', JSON.stringify(after) === before);
-await db.exec(`grant usage on schema public to authenticated, anon, service_role; grant all on all tables in schema public to authenticated, service_role;`);
 async function as(uid, sql, params) {
   await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${uid && uid !== 'service' ? uid : ''}', false); set role ${uid === 'service' ? 'service_role' : uid ? 'authenticated' : 'anon'};`);
   try { return (await db.query(sql, params)); } finally { await db.exec("reset role; select set_config('request.jwt.claim.sub', '', false);"); }
@@ -119,7 +119,7 @@ ok('もう仲間なら、何も起きない', (await ask(X, A)) === 'friend' && 
 await ask(X, A); await as(A, `select public.answer_friend($1, true)`, [(await list(A)).got[0].id]); ok('OKすると、お互いに見える', (await sees(X, A)) && (await sees(A, X)) && (await db.query(`select 1 from public.friend_asks where from_user = $1`, [X])).rows.length === 0); await as(A, `select public.unfriend($1)`, [X]);
 ok('自分・未ログインは申請できない', /own_record/.test(await fails(A, `select public.ask_friend($1)`, [await wid(A)])) && !!(await fails(null, `select public.ask_friend($1)`, [await wid(A)])) && !!(await fails(null, `select public.friend_ask_list()`)));
 await as(A, `insert into public.blocks (blocked_user) values ($1)`, [X]); ok('非表示にした相手からは申請できない', /not_available/.test(await fails(X, `select public.ask_friend($1)`, [await wid(A)]))); await as(A, `delete from public.blocks`);
-ok('裏口がない（表・仲間にする関数は直接使えない）', (await as(X, `select * from public.friend_asks`)).rows.length === 0 && !!(await fails(X, `insert into public.friend_asks (from_user, to_user) values ($1, $2)`, [A, X])) && !!(await fails(X, `select public.make_friends($1, $2)`, [X, A])) && !(await sees(X, A)));
+ok('裏口がない（表・仲間にする関数は直接使えない）', !!(await fails(X, `select * from public.friend_asks`)) && !!(await fails(X, `select * from public.meal_comments`)) && !!(await fails(null, `select * from public.meals`)) && !!(await fails(X, `insert into public.friend_asks (from_user, to_user) values ($1, $2)`, [A, X])) && !!(await fails(X, `select public.make_friends($1, $2)`, [X, A])) && !(await sees(X, A)));
 // 通報
 await as(B, `select public.report_shokudo($1, null, 'other')`, [m('03')]); await db.query(`insert into public.admins values ('${X}')`);
 r = (await as(X, `select * from public.admin_reports()`)).rows; ok('通報が、いまの運営メニューに出る', r.length === 1 && /食堂の食事「焼き鮭定食/.test(r[0].reason), r);
@@ -127,7 +127,7 @@ r = (await as(X, `select * from public.admin_reports()`)).rows; ok('通報が、
 const claim = (u, d, mo) => as('service', `select public.claim_ai($1, $2, $3) as v`, [u, d, mo]).then((x) => x.rows[0].v);
 ok('AIは1人1日の上限で止まる', (await claim(A, 2, 99)) === 'ok' && (await claim(A, 2, 99)) === 'ok' && (await claim(A, 2, 99)) === 'day_cap' && (await claim(B, 2, 99)) === 'ok');
 ok('AIは全員1か月の上限で止まる', (await claim(B, 9, 3)) === 'month_cap');
-ok('利用者は上限の仕組みを触れない', !!(await fails(A, `select public.claim_ai($1, 99, 99)`, [A])) && (await as(A, `select * from public.ai_usage`)).rows.length === 0 && !!(await fails(A, `insert into public.ai_usage values ('${A}', current_date, 0)`)));
+ok('利用者は上限の仕組みを触れない', !!(await fails(A, `select public.claim_ai($1, 99, 99)`, [A])) && !!(await fails(A, `select * from public.ai_usage`)) && !!(await fails(A, `insert into public.ai_usage values ('${A}', current_date, 0)`)));
 // 既存のジムが変わっていないか
 r = (await as(B, `select * from public.gym_now()`)).rows; ok('共有ジムは今までどおり', r.length === 4 && !('meals' in r[0]), r.length);
 console.log(results.join('\n')); const f = results.filter((x) => x.startsWith('FAIL')).length; console.log(`\n${results.length - f}/${results.length} passed`); process.exit(f ? 1 : 0);
