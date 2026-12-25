@@ -1,5 +1,5 @@
 // オフラインでも開けるようにする。常にネットの最新を優先し、つながらない時だけ保存済みの控えを使う。
-const CACHE = 'kmg-v34';
+const CACHE = 'kmg-v35';
 const CORE = [
   './', './index.html', './css/app.css', './css/food.css', './manifest.webmanifest',
   './js/app/main.js', './js/app/data.js', './js/app/exercises.js', './js/app/store.js', './js/app/logo.js', './js/app/cloud.js', './js/app/config.js', './js/vendor/supabase.js', './js/app/ngwords.js', './js/app/insights.js', './js/app/foodui.js', './js/app/foodlogic.js',

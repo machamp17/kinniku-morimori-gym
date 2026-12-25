@@ -156,7 +156,6 @@ export function createFood(ctx) {
           h('div', { class: 'kcal' }, kcalText(m), m.shared ? null : h('span', { class: 'pill' }, '自分だけ')),
           pfc(m), m.note ? h('p', { class: 'note' }, m.note) : null)
           : h('div', { class: 'card muted' }, person.me ? '今日の食事はまだです。' : person.locked || '今日の食事はまだです。'),
-        person.ask ? person.ask() : null,
         m ? h('div', { class: 'talks' },
           waiting ? h('div', { class: 'talk ai' }, h('i', { class: 'coach', 'aria-hidden': 'true' }, 'AI'), h('div', {}, h('p', {}, '写真を見ています…'))) : null,
           m.review ? bubbleRow({ kind: 'ai', text: m.review, tip: m.tip }) : null,
@@ -494,19 +493,19 @@ export function createFood(ctx) {
   }
 
   /* ---------- 仲間の申請 ---------- */
-  // 相手のシートに出すボタン。押すと相手に申請が届く
+  // 相手のシートで、名前の横に出す小さな「＋仲間」。押すと相手に申請が届く
   function buddyButton(m, after) {
     const name = m.nameVisible ? m.name : 'この人', sent = S.sent.has(m.id);
-    const b = h('button', { class: 'btn primary block', disabled: sent, onclick: async () => {
+    const b = h('button', { type: 'button', class: 'buddy', disabled: sent, 'aria-label': sent ? '仲間の申請中' : `${name}さんに仲間の申請を送る`, onclick: async () => {
       b.disabled = true;
       try {
         const r = await cloud.askFriend(m.id);
-        if (r !== 'friend') S.sent.add(m.id);
-        toast(r === 'friend' ? `${name}さんと仲間になりました` : `${name}さんに申請しました`);
+        if (r !== 'friend') { S.sent.add(m.id); b.textContent = '申請中'; b.setAttribute('aria-label', '仲間の申請中'); }
+        toast(r === 'friend' ? `${name}さんと仲間になりました` : '申請しました。相手がOKすると仲間です');
         after(r);
       } catch (e) { b.disabled = false; toast(e.message, true); }
-    } }, sent ? '申請しました（相手のOK待ち）' : '仲間になる');
-    return h('div', { class: 'buddy' }, b, h('small', {}, sent ? '相手がOKすると、お知らせします' : '相手がOKすると、お互いの食事が見えて、コメントできます'));
+    } }, sent ? '申請中' : '＋仲間');
+    return b;
   }
   // 届いた申請。1件ずつ出して、OK か見送るを押すだけ
   function askCard(after) {

@@ -1002,7 +1002,7 @@ function renderGym(side0 = 'gym') {
     const person = { id: m.eat?.id || (m.me ? cloud.user()?.id : null), me: !!m.me, name: m.nameVisible ? m.name : 'トレーニー', isFriend: m.isFriend,
       locked: m.eat || m.me ? '' : m.isFriend ? 'まだ食堂に入っていません。声をかけてみましょう。' : '食事は、仲間どうしだけに見えます。' };
     // まだ仲間でない人: 押すだけで申請できる
-    if (both && !m.me && !m.isFriend && m.gym !== false) person.ask = () => food.buddyButton(m, (r) => { if (r === 'friend') { sh.close(); refresh(); } else if (side === 'gym') draw(); else pane?.draw(); });
+    if (both && !m.me && !m.isFriend && m.gym !== false) sh.sheet.querySelector('.sheet-head h2').after(food.buddyButton(m, (r) => { if (r === 'friend') { sh.close(); refresh(); } }));
     function turn(to) {
       side = to;
       pane?.stop();
@@ -1067,7 +1067,6 @@ function renderGym(side0 = 'gym') {
             h('div', { class: 'title-badge', style: 'margin:4px 0' }, m.title),
             h('div', { class: 'muted small' }, agoLabel(m.recordedMinAgo)),
             bodyTags(m.look))),
-        person.ask ? person.ask() : null,
         h('div', { class: 'seg', role: 'tablist', style: 'margin:12px 0' },
           h('button', { role: 'tab', 'aria-selected': String(tab === 'comment'), onclick: () => { tab = 'comment'; draw(); } }, 'ひとこと'),
           h('button', { role: 'tab', 'aria-selected': String(tab === 'training'), onclick: () => { tab = 'training'; draw(); } }, 'トレーニング'),
@@ -2392,9 +2391,10 @@ function renderFriends() {
     fill(box,
       asks,
       h('h2', { class: 'sec' }, '仲間を増やす'),
-      food.S.on ? h('div', { class: 'card way' }, h('b', {}, 'ジムにいる人'), h('p', {}, 'その人を押して「仲間になる」。相手がOKすると仲間です。'), h('a', { class: 'btn block', href: '#/gym' }, 'ジムへ行く')) : null,
-      h('div', { class: 'card way' }, h('b', {}, 'まだアプリを使っていない人'), h('p', {}, 'リンクを送ります。開いて登録した人とは、申請なしで仲間になります。'),
-        h('button', { class: 'btn primary block', disabled: !code, onclick: () => shareInvite(url) }, 'リンクを送る')),
+      food.S.on ? h('div', { class: 'card way' }, h('b', {}, 'ジムにいる人'), h('p', {}, 'その人を押して、名前の横の「＋仲間」。相手がOKすると仲間です。'), h('a', { class: 'btn block', href: '#/gym' }, 'ジムへ行く')) : null,
+      h('div', { class: 'card way' }, h('b', {}, 'まだアプリを使っていない人'), h('p', {}, 'リンクを送ります。リンクを開いた人は、申請なしで仲間になります。'),
+        h('button', { class: 'btn primary block', disabled: !code, onclick: () => shareInvite(url) }, 'リンクを送る'),
+        h('button', { class: 'btn ghost block', disabled: !code, style: 'margin-top:8px', onclick: resetLink }, 'リンクを作り直す')),
       h('h2', { class: 'sec' }, '仲間の一覧', h('small', {}, friends.length ? `${friends.length}人` : '')),
       ...(loading ? [h('div', { class: 'card muted' }, '読み込み中…')]
         : missing ? [h('div', { class: 'empty' }, h('b', {}, 'この機能はまだ使えません'))]
@@ -2410,6 +2410,11 @@ function renderFriends() {
       if (navigator.share) { await navigator.share({ title: '筋肉モリモリジム', text, url }); return; }
     } catch (e) { if (e.name === 'AbortError') return; }
     try { await navigator.clipboard.writeText(url); toast('リンクをコピーしました'); } catch (e) { toast('コピーできませんでした', true); }
+  }
+  async function resetLink() {
+    const ok = await confirmDialog('リンクを作り直す', '前に送ったリンクは使えなくなります。今の仲間はそのままです。', [{ label: 'やめる', value: null }, { label: '作り直す', value: true, primary: true }]);
+    if (!ok) return;
+    try { code = await cloud.resetInviteCode(); draw(); toast('新しいリンクにしました'); } catch (e) { toast(e.message, true); }
   }
   async function removeFriend(f) {
     const ok = await confirmDialog('仲間をやめる', `${f.display_name} さんを仲間から外します。お互いの食事は見えなくなります。`, [{ label: 'やめる', value: null }, { label: '外す', value: true, primary: true }]);

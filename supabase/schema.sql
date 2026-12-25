@@ -185,6 +185,23 @@ begin
   return code;
 end $$;
 
+-- 紹介コードを作り直す。前に送ったリンクは使えなくなる（今の友達はそのまま）
+create or replace function public.reset_invite_code ()
+returns text language plpgsql security definer set search_path = '' as $$
+declare code text;
+begin
+  if auth.uid () is null then raise exception 'login_required'; end if;
+  loop
+    code := substr(replace(gen_random_uuid ()::text, '-', ''), 1, 10);
+    begin
+      update public.profiles set invite_code = code where user_id = auth.uid ();
+      return code;
+    exception when unique_violation then
+      -- 衝突したら次の周でもう一度
+    end;
+  end loop;
+end $$;
+
 -- 紹介コードを踏んだら、誘ってくれた人とお互いに友達になる
 create or replace function public.accept_invite (p_code text)
 returns table (friend_name text) language plpgsql security definer set search_path = '' as $$
@@ -730,10 +747,12 @@ grant execute on function public.cheer_history (timestamptz) to authenticated;
 -- 友達紹介
 revoke all on function public.my_invite_code () from public, anon;
 revoke all on function public.accept_invite (text) from public, anon;
+revoke all on function public.reset_invite_code () from public, anon;
 revoke all on function public.my_friends () from public, anon;
 revoke all on function public.unfriend (uuid) from public, anon;
 grant execute on function public.my_invite_code () to authenticated;
 grant execute on function public.accept_invite (text) to authenticated;
+grant execute on function public.reset_invite_code () to authenticated;
 grant execute on function public.my_friends () to authenticated;
 grant execute on function public.unfriend (uuid) to authenticated;
 

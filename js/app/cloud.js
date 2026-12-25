@@ -233,6 +233,7 @@ const friendRpc = async (fn, args) => {
   return data;
 };
 export const myInviteCode = () => friendRpc('my_invite_code');
+export const resetInviteCode = () => friendRpc('reset_invite_code');
 export async function acceptInvite(code) {
   const rows = await friendRpc('accept_invite', { p_code: code });
   return rows?.[0]?.friend_name || null;

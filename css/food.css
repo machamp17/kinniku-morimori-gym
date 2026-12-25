@@ -48,8 +48,10 @@ body.sheet-open .app .toast { bottom: auto; top: calc(10px + env(safe-area-inset
 .ask small { display: block; color: var(--sub); }
 .ask .btn { min-height: 40px; padding: 0 12px; font-size: 14px; }
 .pad > .ask { border: 1px solid var(--reward); border-radius: 12px; }
-.buddy { margin-top: 12px; text-align: center; }
-.buddy small { display: block; margin-top: 4px; color: var(--sub); font-size: 13px; }
+.buddy { flex: none; margin-right: 4px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.buddy:disabled { opacity: .6; cursor: default; }
+.sheet-head h2:has(+ .buddy) { flex: 0 1 auto; min-width: 0; margin-right: 8px; }
+.sheet-head .buddy + * { margin-left: auto; }
 .buddy-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
 .buddy-row canvas { width: 44px; height: 44px; flex: none; }
 .way b { display: block; }
