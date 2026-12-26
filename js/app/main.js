@@ -476,7 +476,7 @@ function typeDefaults(t) {
 function privacyToggles(p, onChange = () => {}) {
   const box = h('div', { class: 'card', style: 'padding:4px 14px' });
   const rows = [
-    ['join', 'ジムに参加する', 'キャラ・称号・記録時刻を直近24時間表示'],
+    ['join', 'ジムに参加する', 'キャラ・称号・記録時刻を直近36時間表示'],
     ['name', '名前を出す', 'オフの時は「トレーニー」と表示'],
     ['content', 'トレーニング内容を出す', '種目とセットの要約。オフの時は「内容は非公開」'],
   ];
@@ -659,7 +659,7 @@ function renderGym(side0 = 'gym') {
   if (!cloudMode) {
     // ログインなし: 見本（架空）の人と、この端末の自分
     members = demoMembers(state.demo.members);
-    mine = store.listWorkouts().filter((w) => Date.now() - w.createdAt < 24 * 3600e3 && w.date >= store.ymd(new Date(Date.now() - 86400e3)))
+    mine = store.listWorkouts().filter((w) => Date.now() - w.createdAt < 36 * 3600e3 && w.date >= store.ymd(new Date(Date.now() - 86400e3)))
       .sort((a, b) => b.createdAt - a.createdAt)[0];
     if (state.privacy.join && mine) {
       members.unshift({
@@ -707,7 +707,7 @@ function renderGym(side0 = 'gym') {
   const mineBtn = h('button', { class: 'cheer-badge', hidden: true, onclick: () => mineBox.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' }) });
   const head = h('div', { class: 'gym-head' },
     h('b', {}, eat ? '今日の食堂' : '今日のジム'),
-    h('span', { class: 'count' }, eat ? '24時間で ' : '直近24時間・公開中 ', countEl, ' 人'),
+    h('span', { class: 'count' }, eat ? '36時間で ' : '直近36時間・公開中 ', countEl, ' 人'),
     eat ? mineBtn : cheerBtn);
   // 食堂がある時は、見出しの行をなくして、細いタブの行に人数と札をまとめる（ステージを広く使う）
   function placeHead() {
@@ -747,10 +747,9 @@ function renderGym(side0 = 'gym') {
   const active = (m) => (eat ? m.meals?.length > 0 : m.gym !== false);
   const sayOf = (m) => (eat ? (m.meals?.length ? `${m.meals[0].name || '食事を記録'}${m.meals[0].kcal == null ? '' : ` ${comma(m.meals[0].kcal)}kcal`}` : null) : m.comment);
   function badgeEl(m, x) {
-    if (!food.S.on || !active(m)) return null;
+    if (!eat || !food.S.on || !active(m)) return null; // 印は食堂の食事の写真だけ。ジムのキャラには付けない
     const cls = 'mark' + (x > 75 ? ' right' : '');
-    if (eat) return h('span', { class: cls }, food.thumb(m.meals[0]), m.meals.length > 1 ? h('i', { class: 'n' }, String(m.meals.length)) : null);
-    return m.contentVisible && m.menu.length ? h('span', { class: cls }, h('i', { class: 'th' }, partShort(m.menu[0][0]))) : null;
+    return h('span', { class: cls }, food.thumb(m.meals[0]), m.meals.length > 1 ? h('i', { class: 'n' }, String(m.meals.length)) : null);
   }
 
   function drawNote() {
@@ -758,7 +757,7 @@ function renderGym(side0 = 'gym') {
     const meShown = members.some((m) => m.me);
     note.textContent = !state.privacy.join
       ? 'あなたは非公開です（ジムには表示されません）。設定の公開設定で変更できます。'
-      : !meShown ? '記録を保存すると、24時間あなたがジムに表示されます。' : '';
+      : !meShown ? '記録を保存すると、36時間あなたがジムに表示されます。' : '';
     if (!cloudMode) note.textContent += ' ほかの人は見本（架空）です。ログインすると本物の共有ジムになります。';
   }
   function drawStage() {
@@ -774,7 +773,7 @@ function renderGym(side0 = 'gym') {
     if (loading) stage.append(h('div', { class: 'empty gym-empty' }, h('b', {}, '読み込み中…')));
     else if (loadError) stage.append(h('div', { class: 'empty gym-empty' }, h('b', {}, '読み込めませんでした'), loadError, h('br'), h('button', { class: 'btn', style: 'margin-top:8px', onclick: refresh }, 'もう一度')));
     else if (eat && !food.joinedOrLoading()) stage.append(food.welcome(refresh));
-    else if (!list.length) stage.append(h('div', { class: 'empty gym-empty' }, h('b', {}, 'まだ誰もいません'), eat ? '食事を記録すると、24時間ここに表示されます。' : '記録を保存して公開すると、ここに表示されます。'));
+    else if (!list.length) stage.append(h('div', { class: 'empty gym-empty' }, h('b', {}, 'まだ誰もいません'), eat ? '食事を記録すると、36時間ここに表示されます。' : '記録を保存して公開すると、ここに表示されます。'));
     // 奥（上）の人から置き、手前の人が前に重なるようにする
     list.map((m, i) => [m, posOf(i)]).sort((a, b) => a[1][1] - b[1][1]).forEach(([m, [x, y]]) => {
       const label = `${m.nameVisible ? m.name : 'トレーニー'}、${m.title}、${eat ? `食事${m.meals?.length || 0}` : m.gym === false ? 'トレーニングはまだ' : agoLabel(m.recordedMinAgo)}${m.isFriend ? '、仲間' : ''}`;
@@ -784,7 +783,7 @@ function renderGym(side0 = 'gym') {
     });
     drawBubbles();
     fill(info, 
-      h('span', {}, food.S.on ? '24時間以内に記録した人が、ここに立ちます' : reduceMotion() ? '吹き出しは手動で切替' : '吹き出しは20秒ごとに交代'),
+      h('span', {}, food.S.on ? '36時間以内に記録した人が、ここに立ちます' : reduceMotion() ? '吹き出しは手動で切替' : '吹き出しは20秒ごとに交代'),
       reduceMotion() && candidates().length > 3 ? h('button', { class: 'btn', style: 'min-height:36px', onclick: () => { rotate(); } }, '次の吹き出し') : null,
       pages() > 1 ? h('div', { class: 'pager' },
         h('button', { class: 'btn', 'aria-label': '前のページ', disabled: page === 0, onclick: () => { page--; bag = []; rotate(); drawStage(); } }, '‹'),
@@ -861,7 +860,7 @@ function renderGym(side0 = 'gym') {
   }
 
   // 本物の共有ジム: 表示中だけ45秒ごとに更新（常時接続はしない）
-  const localMine = () => store.listWorkouts().filter((w) => Date.now() - w.createdAt < 24 * 3600e3 && w.date >= store.ymd(new Date(Date.now() - 86400e3)))
+  const localMine = () => store.listWorkouts().filter((w) => Date.now() - w.createdAt < 36 * 3600e3 && w.date >= store.ymd(new Date(Date.now() - 86400e3)))
     .sort((a, b) => b.createdAt - a.createdAt)[0];
   async function refresh() {
     if (!cloudMode) return;
@@ -1079,7 +1078,7 @@ function renderGym(side0 = 'gym') {
                 h('div', { class: 'small muted' }, `${c.from_name || 'トレーニー'}${c.is_mine ? '（あなた）' : ''}・${whenLabel(c.created_at)}`),
                 h('div', {}, c.text)))
               : [h('div', { class: 'card muted' }, 'まだ応援はありません。最初の一人になってみませんか。')]),
-              h('p', { class: 'small muted', style: 'margin:0' }, 'この人がジムにいる24時間だけ表示されます。'))
+              h('p', { class: 'small muted', style: 'margin:0' }, 'この人がジムにいる36時間だけ表示されます。'))
           : m.contentVisible && m.menu.length
             ? h('ul', { class: 'menu-list card', style: 'padding:4px 14px' }, ...m.menu.map(([p, n, s]) => h('li', {}, h('b', {}, p), h('span', {}, n, h('br'), h('span', { class: 'muted small' }, s)))))
             : h('div', { class: 'card muted' }, '内容は非公開'),
@@ -1547,7 +1546,7 @@ function openCommentSheet() {
   joinBox.checked = true;
   const body = h('div', { class: 'sheet-body stack' },
     h('label', { class: 'field', for: 'cm-text' }, h('span', {}, 'ひとこと（40文字まで）'), text),
-    h('div', { style: 'display:flex;justify-content:space-between' }, h('span', { class: 'small muted' }, '共有ジムの全員に24時間表示されます'), cnt),
+    h('div', { style: 'display:flex;justify-content:space-between' }, h('span', { class: 'small muted' }, '共有ジムの全員に36時間表示されます'), cnt),
     state.privacy.join ? null : h('label', { class: 'toggle', for: 'cm-join' }, h('span', {}, 'ジムに参加して表示する', h('br'), h('small', { class: 'muted' }, 'オフのままだと自分にしか見えません')), joinBox),
     err);
   const foot = h('div', { class: 'sheet-foot' });

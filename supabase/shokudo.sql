@@ -60,7 +60,7 @@ drop policy if exists "own meals" on public.meals;
 create policy "own meals" on public.meals for all to authenticated
 using (user_id = (select auth.uid ())) with check (user_id = (select auth.uid ()));
 
--- 作成時刻はサーバーが決める（24時間の期限を延ばせない）。AI の欄は本人からは書けない。写真は自分のフォルダだけ
+-- 作成時刻はサーバーが決める（36時間の期限を延ばせない）。AI の欄は本人からは書けない。写真は自分のフォルダだけ
 create or replace function public.meals_before_write () returns trigger
 language plpgsql set search_path = '' as $$
 begin
@@ -183,7 +183,7 @@ returns void language sql security definer set search_path = '' as $$
 $$;
 
 /* ------------------------------------------------------------
- * いまの食堂: 自分と仲間の、記録から24時間以内の食事。同じ場所に立たせるため、ジムに出ている記録の番号も返す
+ * いまの食堂: 自分と仲間の、記録から36時間以内の食事。同じ場所に立たせるため、ジムに出ている記録の番号も返す
  * ------------------------------------------------------------ */
 create or replace function public.shokudo_now ()
 returns table (user_id uuid, is_me boolean, display_name text, title_id text, look jsonb, workout_id uuid, meals jsonb, got integer, unread integer)
@@ -198,7 +198,7 @@ language sql stable security definer set search_path = '' as $$
     case when q.show_name or q.user_id = auth.uid () then q.display_name else 'トレーニー' end, q.title_id, q.look,
     case when q.join_gym and not q.suspended then (
       select w.id from public.workouts w
-      where w.user_id = q.user_id and w.deleted_at is null and w.first_completed_at > now() - interval '24 hours'
+      where w.user_id = q.user_id and w.deleted_at is null and w.first_completed_at > now() - interval '36 hours'
         and w.record_date >= (w.first_completed_at at time zone w.timezone)::date - 1
       order by w.first_completed_at desc limit 1) end,
     (select coalesce(jsonb_agg(jsonb_build_object('id', m.id, 'eaten_at', m.eaten_at, 'created_at', m.created_at, 'name', m.name, 'note', m.note,
@@ -206,7 +206,7 @@ language sql stable security definer set search_path = '' as $$
         'verdict', m.verdict, 'review', m.review, 'tip', m.tip) order by m.eaten_at desc, m.created_at desc), '[]'::jsonb)
       from public.meals m
       where m.user_id = q.user_id and (m.shared or m.user_id = auth.uid ())
-        and m.created_at > now() - interval '24 hours' and m.eaten_at > now() - interval '48 hours'),
+        and m.created_at > now() - interval '36 hours' and m.eaten_at > now() - interval '48 hours'),
     (select count(distinct t.from_user)::integer from public.meal_comments t
       where t.to_user = q.user_id and t.from_user <> q.user_id and t.hidden_at is null and t.created_at > now() - interval '24 hours'),
     case when q.user_id = auth.uid () then (select count(*)::integer from public.meal_comments t
@@ -309,7 +309,7 @@ declare owner uuid;
 begin
   if auth.uid () is null then raise exception 'login_required'; end if;
   select w.user_id into owner from public.workouts w join public.profiles p on p.user_id = w.user_id
-  where w.id = p_workout and w.deleted_at is null and p.join_gym and not p.suspended and w.first_completed_at > now() - interval '24 hours';
+  where w.id = p_workout and w.deleted_at is null and p.join_gym and not p.suspended and w.first_completed_at > now() - interval '36 hours';
   if owner is null then raise exception 'not_available'; end if;
   if owner = auth.uid () then raise exception 'own_record'; end if;
   if exists (select 1 from public.blocks b where (b.user_id = auth.uid () and b.blocked_user = owner) or (b.user_id = owner and b.blocked_user = auth.uid ()))
@@ -333,7 +333,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
       where q.to_user = auth.uid () and q.passed_at is null and not p.suspended
         and not exists (select 1 from public.blocks b where (b.user_id = auth.uid () and b.blocked_user = q.from_user) or (b.user_id = q.from_user and b.blocked_user = auth.uid ()))),
     'sent', (select coalesce(jsonb_agg(w.id), '[]'::jsonb) from public.friend_asks q join public.workouts w on w.user_id = q.to_user
-      where q.from_user = auth.uid () and w.deleted_at is null and w.first_completed_at > now() - interval '24 hours')) end
+      where q.from_user = auth.uid () and w.deleted_at is null and w.first_completed_at > now() - interval '36 hours')) end
 $$;
 
 -- 返事をする（届いた本人だけ）

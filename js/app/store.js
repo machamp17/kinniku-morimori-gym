@@ -135,11 +135,11 @@ export function entriesOfDay(date) {
 }
 export const getWorkout = (id) => db.workouts.find((w) => w.id === id) || null;
 
-// ひとことの寿命（キャラがジムに出ているのと同じ24時間）
-const COMMENT_MS = 24 * 3600e3;
+// ひとことの寿命（キャラがジムに出ているのと同じ36時間）
+const COMMENT_MS = 36 * 3600e3;
 export const commentAt = (w) => (w && (w.commentAt || w.createdAt)) || 0;
 export const commentAlive = (w) => !!(w && w.comment) && Date.now() - commentAt(w) < COMMENT_MS;
-// いま生きているひとこと（24時間以内に出したもの。無ければ null）
+// いま生きているひとこと（36時間以内に出したもの。無ければ null）
 export function currentComment() {
   const w = db.workouts
     .map((x, i) => [x, i])
@@ -163,7 +163,7 @@ export function saveWorkout({ id, date, entries, comment }) {
   let w = id ? getWorkout(id) : null;
   const before = w ? JSON.parse(JSON.stringify(w)) : null;
   let text = comment === undefined ? null : String(comment || ''); // null = 変えない
-  let at = now; // ひとことを出した時刻（24時間の数え始め）
+  let at = now; // ひとことを出した時刻（36時間の数え始め）
   if (w) {
     if (text === null) { text = w.comment || ''; at = commentAt(w) || now; }
     Object.assign(w, { date, entries: clean, comment: text, commentAt: text ? at : undefined, updatedAt: now });
@@ -206,13 +206,13 @@ export function restoreWorkout(id) {
 }
 
 // ひとことだけの投稿（依頼者指示: トレーニングの記録なしでも投稿できる）。
-// 直近24時間の自分の記録があればそのひとことを書き換え（期限は延びない）、なければひとことだけの記録を作る
+// 直近36時間の自分の記録があればそのひとことを書き換え（期限は延びない）、なければひとことだけの記録を作る
 export function postComment(comment, today) {
   const text = String(comment || '').trim().slice(0, 40);
   if (!text) throw new Error('ひとことを入力してください');
   if (findNgWord(text)) throw new Error(NG_MESSAGE);
   const yesterday = ymd(new Date(Date.now() - 86400e3));
-  const recent = listWorkouts().filter((w) => Date.now() - w.createdAt < 24 * 3600e3 && w.date >= yesterday).sort((a, b) => b.createdAt - a.createdAt)[0];
+  const recent = listWorkouts().filter((w) => Date.now() - w.createdAt < 36 * 3600e3 && w.date >= yesterday).sort((a, b) => b.createdAt - a.createdAt)[0];
   if (recent) return saveWorkout({ id: recent.id, date: recent.date, entries: recent.entries, comment: text });
   return saveWorkout({ date: today, entries: [], comment: text });
 }
@@ -341,7 +341,7 @@ export async function pull() {
   for (const r of workouts) {
     if (pendingW.has(r.id)) continue;
     const row = fromRow(r);
-    // ひとことを出した時刻はこの端末だけが知っているので、同じ文なら引き継ぐ（24時間の数え方を保つ）
+    // ひとことを出した時刻はこの端末だけが知っているので、同じ文なら引き継ぐ（36時間の数え方を保つ）
     const old = map.get(r.id);
     if (old && old.commentAt && old.comment === row.comment) row.commentAt = old.commentAt;
     map.set(r.id, row);

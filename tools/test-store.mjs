@@ -138,7 +138,7 @@ ok('その日の記録を分けて保存しても全部取れる', store.entries
   store.entriesOfDay('2026-09-20').map((e) => e.exId).join(','));
 ok('別の日の種目は混ざらない', !store.entriesOfDay('2026-09-20').some((e) => e.exId === 'ex_squat'));
 
-// ひとことは、あとからトレーニングを保存しても消えない（24時間）
+// ひとことは、あとからトレーニングを保存しても消えない（36時間）
 store.setUser('user-f');
 const latest = () => store.listWorkouts()[0];
 store.postComment('今日は脚の日', '2026-09-20');
@@ -148,11 +148,11 @@ store.saveWorkout({ date: '2026-09-20', entries: [{ exId: 'ex_bench', sets: [{ k
 ok('2回目の保存でも残る', latest().comment === '今日は脚の日');
 store.postComment('追い込んだ', '2026-09-20');
 ok('新しいひとことで置き換わる', latest().comment === '追い込んだ' && store.currentComment().text === '追い込んだ');
-// 24時間より前に出したひとことは引き継がない（丸一日たった状態にする）
-store.listWorkouts().forEach((w) => { if (w.comment) w.commentAt = store.commentAt(w) - 25 * 3600e3; });
-ok('24時間を過ぎたひとことは生きていない', store.currentComment() === null && !store.commentAlive(latest()));
+// 36時間より前に出したひとことは引き継がない（37時間たった状態にする）
+store.listWorkouts().forEach((w) => { if (w.comment) w.commentAt = store.commentAt(w) - 37 * 3600e3; });
+ok('36時間を過ぎたひとことは生きていない', store.currentComment() === null && !store.commentAlive(latest()));
 store.saveWorkout({ date: '2026-09-20', entries: [{ exId: 'ex_walk', sets: [{ min: '30', done: true }] }] });
-ok('24時間を過ぎたひとことは引き継がない', latest().comment === '');
+ok('36時間を過ぎたひとことは引き継がない', latest().comment === '');
 // 昔の記録を編集しても、その記録のひとことは変わらない
 store.setUser('user-g');
 const w9 = store.saveWorkout({ date: '2026-09-01', entries: [{ exId: 'ex_bench', sets: [{ kg: '50', reps: '8', done: true }] }], comment: '初日' });

@@ -1,7 +1,7 @@
 -- 筋肉モリモリジム データベース（Supabase / PostgreSQL）
 -- Supabase の SQL Editor に全文を貼り付けて Run。何度実行しても壊れないように書いてある。
 -- 方針: 私用データは本人だけが読み書き（RLS）。共有ジムは公開してよい列だけを返す関数経由。
---       24時間の期限・当日/前日判定・応援の一意性はサーバーの時刻と制約で決める。
+--       36時間の期限・当日/前日判定・応援の一意性はサーバーの時刻と制約で決める。
 
 /* ------------------------------------------------------------
  * プロフィール（表示名・キャラの見た目・公開設定）
@@ -254,7 +254,7 @@ $$;
 /* ------------------------------------------------------------
  * 書き込み時のルール（トリガー）
  * ------------------------------------------------------------ */
--- 記録: 作成時刻・初回完了時刻はサーバーが決める。編集で24時間の期限を延ばさない。
+-- 記録: 作成時刻・初回完了時刻はサーバーが決める。編集で36時間の期限を延ばさない。
 -- version が一致しない更新は拒否（別の端末で先に更新された＝競合）。未来の日付は不可。
 create or replace function public.workouts_before_write () returns trigger
 language plpgsql set search_path = '' as $$
@@ -357,7 +357,7 @@ using (user_id = (select auth.uid ())) with check (user_id = (select auth.uid ()
 
 /* ------------------------------------------------------------
  * 共有ジム: 公開してよい列だけを返す
- * 条件: ログイン中 / 相手が参加ON・停止されていない / 初回完了から24時間以内（サーバー時刻）
+ * 条件: ログイン中 / 相手が参加ON・停止されていない / 初回完了から36時間以内（サーバー時刻）
  *       記録日が保存時の相手の日付で当日か前日 / 削除されていない / 自分が非表示にしていない
  * 体重・カロリー・メール・内部IDは返さない。名前・内容はそれぞれ公開ONの時だけ。
  * ------------------------------------------------------------ */
@@ -377,7 +377,7 @@ language sql stable security definer set search_path = '' as $$
     where auth.uid () is not null
       and p.join_gym and not p.suspended
       and w.deleted_at is null
-      and w.first_completed_at > now() - interval '24 hours'
+      and w.first_completed_at > now() - interval '36 hours'
       and w.record_date >= (w.first_completed_at at time zone w.timezone)::date - 1
       and not exists (select 1 from public.blocks b where b.user_id = auth.uid () and b.blocked_user = w.user_id)
     order by w.user_id, w.first_completed_at desc
@@ -422,7 +422,7 @@ begin
   select w.user_id into owner
   from public.workouts w join public.profiles p on p.user_id = w.user_id
   where w.id = p_workout and w.deleted_at is null and p.join_gym and not p.suspended
-    and w.first_completed_at > now() - interval '24 hours';
+    and w.first_completed_at > now() - interval '36 hours';
   if owner is null then raise exception 'not_available'; end if;
   if owner = auth.uid () then raise exception 'own_record'; end if;
   if exists (select 1 from public.nice_sets where from_user = auth.uid () and workout_id = p_workout) then
@@ -452,7 +452,7 @@ end $$;
 
 /* ------------------------------------------------------------
  * 応援メッセージを送る / 受け取る
- * 送れる相手: いまジムに出ている人（24時間以内・公開中）。自分には送れない。
+ * 送れる相手: いまジムに出ている人（36時間以内・公開中）。自分には送れない。
  * お互いに非表示にしていないこと。連絡先・使ってほしくない言葉は断る。
  * 送りすぎ防止: 1時間に30件まで、同じ相手には24時間に3件まで。
  * ------------------------------------------------------------ */
@@ -478,7 +478,7 @@ begin
   from public.workouts w
   join public.profiles p on p.user_id = w.user_id
   where w.id = p_workout and w.deleted_at is null and p.join_gym and not p.suspended
-    and w.first_completed_at > now() - interval '24 hours';
+    and w.first_completed_at > now() - interval '36 hours';
   if owner is null then raise exception 'not_available'; end if;
   if owner = auth.uid () then raise exception 'own_record'; end if;
   if exists (select 1 from public.blocks b
@@ -515,7 +515,7 @@ returns void language sql security definer set search_path = '' as $$
   update public.cheers set read_at = now() where to_user = auth.uid () and read_at is null
 $$;
 
--- 相手のシートに出す応援（その人がいまジムに出ている間だけ。24時間以内・公開に残っているもの）
+-- 相手のシートに出す応援（その人がいまジムに出ている間だけ。36時間以内の記録。応援の表示は24時間）
 -- 送り主の名前は本人の公開設定に従う。見る人が非表示にした人・受け取った人が非表示にした人・停止中の人は出さない
 create or replace function public.cheers_for (p_workout uuid)
 returns table (id uuid, text text, created_at timestamptz, from_name text, is_mine boolean)
@@ -525,7 +525,7 @@ language sql stable security definer set search_path = '' as $$
     from public.workouts w
     join public.profiles p on p.user_id = w.user_id
     where w.id = p_workout and w.deleted_at is null and p.join_gym and not p.suspended
-      and w.first_completed_at > now() - interval '24 hours'
+      and w.first_completed_at > now() - interval '36 hours'
       and not exists (select 1 from public.blocks b where b.user_id = auth.uid () and b.blocked_user = w.user_id)
   )
   select c.id, c.text, c.created_at,

@@ -92,9 +92,9 @@ ok('ナイスセット表へ直接は書けない', !!(await fails(B, `insert in
 
 // 期限と日付
 await db.exec(`alter table public.workouts disable trigger workouts_before_write;
-  update public.workouts set first_completed_at = now() - interval '24 hours' - interval '1 second' where id = '${wa}';`);
+  update public.workouts set first_completed_at = now() - interval '36 hours' - interval '1 second' where id = '${wa}';`);
 r = await as(B, `select * from public.gym_now()`);
-ok('24時間を過ぎたら共有から外れる', !r.rows.some((x) => x.workout_id === wa));
+ok('36時間を過ぎたら共有から外れる', !r.rows.some((x) => x.workout_id === wa));
 r = await db.query(`select count(*)::int n from public.workouts where id = $1`, [wa]);
 ok('期限切れでも記録は残る', r.rows[0].n === 1);
 ok('期限切れの記録には応援できない', /not_available/.test(await fails(B, `select * from public.toggle_nice($1)`, [wa]) || ''));

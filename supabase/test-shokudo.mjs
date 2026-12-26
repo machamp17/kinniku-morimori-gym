@@ -73,9 +73,9 @@ ok('他人のフォルダの写真は使えない・置けない', /bad_photo/.t
 await put(A, m('0c')); await as(B, `select public.send_meal_comment($1, null, 'けす')`, [m('0c')]).catch(() => 0); await as(A, `delete from public.meals where id = $1`, [m('0c')]); ok('消すと、行もコメントも残らない', !(await db.query(`select 1 from public.meals where id = $1 union all select 1 from public.meal_comments where meal_id = $1`, [m('0c')])).rows.length);
 ok('未来の食事・ひどい言葉は断る', /future_date/.test(await fails(A, `insert into public.meals (id, eaten_at) values ($1, $2)`, [m('0b'), ago(-2)])) && /ng_word/.test(await fails(A, `insert into public.meals (id, note) values ($1, '死ね')`, [m('0b')])));
 // 24時間
-await db.query(`update public.meals set created_at = now() - interval '24 hours 1 minute' where id = $1`, [m('01')]);
+await db.query(`update public.meals set created_at = now() - interval '36 hours 1 minute' where id = $1`, [m('01')]);
 r = (await as(B, `select * from public.shokudo_now()`)).rows.find((x) => x.user_id === A);
-ok('24時間で食堂から消え、過去には残る', !r.meals.some((x) => x.id === m('01')) && (await as(B, `select * from public.meals_of($1, $2, $3)`, [A, ago(99), ago(-1)])).rows.some((x) => x.id === m('01')));
+ok('36時間で食堂から消え、過去には残る', !r.meals.some((x) => x.id === m('01')) && (await as(B, `select * from public.meals_of($1, $2, $3)`, [A, ago(99), ago(-1)])).rows.some((x) => x.id === m('01')));
 // コメント
 await as(B, `select public.send_meal_comment($1, null, 'うまそう！', 'cheer')`, [m('03')]); await as(B, `select public.send_meal_comment(null, $1, 'ジム行けよ！', 'whip')`, [A]); await as(A, `select public.send_meal_comment($1, null, 'ありがとう')`, [m('03')]);
 const talk = (u) => as(u, `select * from public.meal_talk($1, $2, $3)`, [A, ago(99), ago(-1)]).then((x) => x.rows);
