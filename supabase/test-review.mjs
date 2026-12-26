@@ -44,4 +44,15 @@ await handle(new Request('http://f/', { method: 'POST', headers: { authorization
 ok('「計算し直す」は前の数字を使わない', kept === 780 && w.saved.kcal === 1180, [kept, w.saved.kcal]);
 w = world(); r = await run(w, { origin: 'https://evil.example' }); ok('よそのサイトからは使えない', r.h.get('access-control-allow-origin') === 'https://machamp17.github.io');
 w = world(); r = await run(w, { method: 'OPTIONS' }); ok('事前確認に答える', r.s === 200);
+{
+  const { measure } = await import('./functions/meal-review/index.ts');
+  const ai = [{ code: '01088', name: 'ごはん', grams: 200 }, { code: '12004', name: '卵', grams: 111 }, { code: '11288', name: '鶏むね', grams: 100 }];
+  const pick = (r) => [r.kcal, r.p, r.f, r.c].join('/');
+  const check = (name, got, want) => { console.log((got === want ? 'PASS  ' : 'FAIL  ') + name + (got === want ? '' : ' ' + got)); if (got !== want) process.exitCode = 1; };
+  check('メモの卵サイズと肉の生の重さで直す', pick(measure(ai, '雑自炊、卵s3こ、ごはん200、鶏胸肉100g、調理油なし')), '596/44/15/75');
+  check('全角でも同じ', pick(measure(ai, '卵Ｓ３個、鶏胸肉１００ｇ')), '596/44/15/75');
+  check('焼いた後と書けば焼き後のまま', measure(ai, '鶏胸肉は焼いた後で100g').list.find((x) => x.name === '鶏むね').code, '11288');
+  check('重さの記載がなければAIの選択のまま', pick(measure(ai, '')), '647/57/15/75');
+  check('うずらの卵は対象外', pick(measure(ai, 'うずら卵3個')), '647/57/15/75');
+}
 console.log(results.join('\n')); const f = results.filter((x) => x.startsWith('FAIL')).length; console.log(`\n${results.length - f}/${results.length} passed`); process.exit(f ? 1 : 0);
