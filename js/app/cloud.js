@@ -360,12 +360,18 @@ export async function mealPhotos(paths, small = false) {
   return (path) => (path && signed.get(small ? thumbOf(path) : path)?.url) || '';
 }
 // AI コーチ。鍵はサーバー側にだけある。戻り値: { ok, reason }
-export async function reviewMeal(id) {
+export async function reviewMeal(id, redo = false) {
   await need();
-  const { data, error } = await client.functions.invoke('meal-review', { body: { meal_id: id } });
+  const { data, error } = await client.functions.invoke('meal-review', { body: { meal_id: id, redo } });
   if (!error) return { ok: !!data?.food, reason: data?.food ? '' : 'not_food', meal: data };
   let reason = '';
   try { reason = (await error.context.json()).error; } catch (e) { /* 受け口が未設置・電波なし */ }
   return { ok: false, reason: reason || 'ai_off' };
+}
+// 計算の内訳は本人の分だけ読める（表の行は本人にしか見えない）。無ければ空
+export async function mealItems(id) {
+  await need();
+  const { data } = await client.from('meals').select('items').eq('id', id).maybeSingle();
+  return Array.isArray(data?.items) ? data.items : [];
 }
 export const forgetFood = () => signed.clear();

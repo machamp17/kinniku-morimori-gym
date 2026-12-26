@@ -895,6 +895,7 @@ function renderGym(side0 = 'gym') {
     const show = () => {
       if (!stage.isConnected) return;
       loading = false;
+      if (eat) drawMine(); // シートを開いたままでも、上の「自分 kcal」は最新にする
       if (showMyBubble || !members.some((m) => shown.includes(m.id))) rotate();
       if (!sheetStack.length) drawStage();
       else livePane?.draw();

@@ -89,7 +89,7 @@ export function createFood(ctx) {
   /* ---------- 1人分の食事（食堂でキャラを押した時・過去の日を開いた時） ---------- */
   // person: { id, me, name, isFriend } / meals: 新しい順 / range: コメントを読む期間
   function mealPane({ person, el, foot, sheet, getMeals, range, gym, sel, onChange = () => {}, direct = true }) {
-    let talk = null, photo = () => '', busy = false, g = null, open = true, dead = false;
+    let talk = null, photo = () => '', busy = false, g = null, open = true, dead = false, opened = false;
     const pick = () => { const list = getMeals(); return list.find((m) => m.id === sel) || list[0] || null; };
     const reload = async () => {
       if (!person.id) { talk = []; draw(); return; }
@@ -130,9 +130,10 @@ export function createFood(ctx) {
     const talkRow = (c) => bubbleRow(c, h('button', { class: 'dots', 'aria-label': 'このコメントの操作', onclick: () => more(c) }, '…'));
     async function mealMenu(m) {
       const v = person.me
-        ? await confirmDialog(m.name || '食事', '名前や数字はあとから直せます。消すと、写真とコメントも元に戻せません。', [{ label: '閉じる', value: null }, { label: '消す', value: 'del' }, { label: '直す', value: 'edit', primary: true }])
+        ? await confirmDialog(m.name || '食事', '名前や数字はあとから直せます。消すと、写真とコメントも元に戻せません。', [{ label: '閉じる', value: null }, { label: '消す', value: 'del' }, { label: '計算し直す', value: 'redo' }, { label: '直す', value: 'edit', primary: true }])
         : await confirmDialog('この食事を通報する', '不快、不適切な内容として運営に知らせます。この人の食事を見たくない時は、設定の「仲間」から仲間をやめられます。', [{ label: 'やめる', value: null }, { label: '通報する', value: 'report', primary: true }]);
       if (v === 'edit') editMeal(m, async (row) => { patch(m, row); draw(); await onChange(); await reload(); });
+      if (v === 'redo') await review(m, true);
       if (v === 'report') { try { await cloud.reportShokudo(m.id, null, ''); toast('通報しました。運営が確認します'); } catch (e) { toast(e.message, true); } }
       if (v === 'del') {
         try { await cloud.deleteMeal(m); patch(m, { gone: true }); toast('消しました'); draw(); await onChange(); if (!getMeals().length && !direct) sheet().close(); else await reload(); } catch (e) { toast(e.message, true); }
@@ -154,7 +155,7 @@ export function createFood(ctx) {
             m.verdict ? h('span', { class: 'verdict ' + m.verdict }, L.VERDICT[m.verdict]) : null,
             h('button', { class: 'dots', 'aria-label': person.me ? 'この食事を直す・消す' : 'この食事を通報', onclick: () => mealMenu(m) }, '…')),
           h('div', { class: 'kcal' }, kcalText(m), m.shared ? null : h('span', { class: 'pill' }, '自分だけ')),
-          pfc(m), m.note ? h('p', { class: 'note' }, m.note) : null)
+          pfc(m), m.note ? h('p', { class: 'note' }, m.note) : null, person.me ? breakdown(m) : null)
           : h('div', { class: 'card muted' }, person.me ? '今日の食事はまだです。' : person.locked || '今日の食事はまだです。'),
         m ? h('div', { class: 'talks' },
           waiting ? h('div', { class: 'talk ai' }, h('i', { class: 'coach', 'aria-hidden': 'true' }, 'AI'), h('div', {}, h('p', {}, '写真を見ています…'))) : null,
@@ -174,8 +175,19 @@ export function createFood(ctx) {
           h('form', { onsubmit: (e) => { e.preventDefault(); send(input.value); } }, input, h('button', { class: 'btn primary', type: 'submit' }, '送る')));
       }
     }
-    async function review(m) {
-      const r = review1(m.id);
+    // 計算の内訳（自分の食事だけ）
+    const parts = new Map();
+    function breakdown(m) {
+      const key = `${m.id}:${m.kcal}:${m.review?.length || 0}`;
+      if (!parts.has(key)) { parts.set(key, null); cloud.mealItems(m.id).then((x) => { parts.set(key, x); if (!dead && x.length) draw(); }).catch(() => {}); }
+      const list = parts.get(key);
+      if (!list?.length) return null;
+      return h('details', { class: 'parts', open: opened, ontoggle: (e) => { opened = e.currentTarget.open; } }, h('summary', {}, '計算の内訳'),
+        ...list.map((x) => h('div', {}, h('span', {}, `${x.name} ${x.g}g${x.code ? '' : '（推定値）'}`), h('span', {}, `${Math.round(x.kcal)}kcal　P${Math.round(x.p)} F${Math.round(x.f)} C${Math.round(x.c)}`))),
+        h('small', {}, '量が違う時は「…」の「直す」でメモに量を書いてから、「計算し直す」を押してください。'));
+    }
+    async function review(m, redo = false) {
+      const r = review1(m.id, redo);
       draw();
       const x = await r;
       if (x) Object.assign(m, x);
@@ -190,11 +202,11 @@ export function createFood(ctx) {
   const thumb = (m) => { const s = S.thumb && S.thumb(m.photo_path); return s ? img(s, 'th') : h('i', { class: 'th', 'aria-hidden': 'true' }, '食'); };
 
   // AI に見てもらう。画面を移っても続き、届いたら知らせる
-  async function review1(id) {
+  async function review1(id, redo = false) {
     if (S.reviewing.has(id)) return null;
     S.reviewing.add(id);
     let r;
-    try { r = await cloud.reviewMeal(id); } catch (e) { r = { ok: false, reason: 'ai_off' }; }
+    try { r = await cloud.reviewMeal(id, redo); } catch (e) { r = { ok: false, reason: 'ai_off' }; }
     S.reviewing.delete(id);
     if (!r.ok) { toast(AI_SAY[r.reason] || AI_SAY.ai_off, false); return null; }
     const { food, ...row } = r.meal;

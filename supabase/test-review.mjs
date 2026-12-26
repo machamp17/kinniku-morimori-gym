@@ -3,7 +3,7 @@ import { handle } from './functions/meal-review/index.ts';
 const U = '00000000-0000-0000-0000-00000000000a', M = '20000000-0000-0000-0000-000000000001', results = [];
 const ok = (n, c, d = '') => results.push(`${c ? 'PASS' : 'FAIL'}  ${n}${!c ? '  ' + JSON.stringify(d) : ''}`);
 const meal = { id: M, user_id: U, eaten_at: '2026-12-23T03:30:00Z', name: '', note: 'ごはん大盛り', photo_path: U + '/1.jpg' };
-function world({ claim = 'ok', ai = { food: true, name: 'カツカレー', kcal: 1180.4, p: 34, f: 46, c: 155, verdict: 'over', review: 'うまそう。', tip: '夜は魚を。' }, status = 200, stop = 'end_turn', m = meal, msg = '' } = {}) {
+function world({ claim = 'ok', ai = { food: true, name: 'カツカレー', items: [{ code: '', name: 'カツカレー', grams: 1000, kcal100: 118.04, p100: 3.4, f100: 4.6, c100: 15.5 }], verdict: 'over', review: 'うまそう。', tip: '夜は魚を。' }, status = 200, stop = 'end_turn', m = meal, msg = '' } = {}) {
   const w = { saved: null, sent: null, claims: 0 };
   const q = (t) => { const o = { t, f: {} }; const p = new Proxy({}, { get: (_, k) => {
     if (k === 'then') return (r) => r(o.up ? (w.saved = { ...o.up, _f: o.f }, { error: null }) : { data: [{ id: 'x', eaten_at: '2026-12-22T22:00:00Z', name: '卵', kcal: 420, p: 28, f: 24, c: 20 }, m] });
@@ -34,9 +34,14 @@ w = world(); r = await run(w, { e: () => undefined }); ok('鍵がまだ無けれ
 w = world({ status: 400, msg: 'Your credit balance is too low' }); r = await run(w); ok('残高切れは「お休み中」', r.b.error === 'ai_off' && !w.saved);
 w = world({ status: 529 }); r = await run(w); ok('混雑は「混み合い」', r.b.error === 'ai_busy' && !w.saved);
 w = world({ stop: 'max_tokens' }); r = await run(w); ok('途中で切れた返事は保存しない', r.b.error === 'ai_busy' && !w.saved);
-w = world({ ai: { food: false, name: '', kcal: 0, p: 0, f: 0, c: 0, verdict: 'ok', review: '', tip: '' } }); r = await run(w); ok('食べ物でなければ保存しない', r.b.food === false && !w.saved);
-w = world({ ai: { food: true, name: 'あ'.repeat(99), kcal: 99999, p: -5, f: 'x', c: 1e9, verdict: 'zzz', review: 'い'.repeat(999), tip: 'う'.repeat(999) } }); r = await run(w); ok('はみ出した値は範囲に収める', w.saved.name.length === 60 && w.saved.kcal === 6000 && w.saved.p === 0 && w.saved.f === 0 && w.saved.c === 900 && w.saved.verdict === 'ok' && w.saved.review.length === 600, w.saved);
+w = world({ ai: { food: false, name: '', items: [], verdict: 'ok', review: '', tip: '' } }); r = await run(w); ok('食べ物でなければ保存しない', r.b.food === false && !w.saved);
+w = world({ ai: { food: true, name: 'あ'.repeat(99), items: Array(9).fill({ code: '', name: 'x', grams: 1e9, kcal100: 99999, p100: -5, f100: 'x', c100: 1e9 }), verdict: 'zzz', review: 'い'.repeat(999), tip: 'う'.repeat(999) } }); r = await run(w); ok('はみ出した値は範囲に収める', w.saved.name.length === 60 && w.saved.kcal === 6000 && w.saved.p === 0 && w.saved.f === 0 && w.saved.c === 900 && w.saved.verdict === 'ok' && w.saved.review.length === 600, w.saved);
 w = world({ m: { ...meal, name: '母のカレー', kcal: 700 } }); r = await run(w); ok('本人が入れた名前と数字は書き換えない（残りだけ埋める）', w.saved.name === '母のカレー' && w.saved.kcal === 700 && w.saved.p === 34 && /入れた数字：kcal 700/.test(w.sent.raw), w.saved);
+w = world({ ai: { food: true, name: '丼', items: [{ code: '12004', name: '卵', grams: 126, kcal100: 999, p100: 0, f100: 0, c100: 0 }, { code: '01088', name: 'ごはん', grams: 200, kcal100: 0, p100: 0, f100: 0, c100: 0 }, { code: '11220', name: '鶏むね', grams: 100, kcal100: 0, p100: 0, f100: 0, c100: 0 }], verdict: 'good', review: 'よい。', tip: '野菜を。' } }); r = await run(w);
+ok('合計は成分表から計算する（卵S3個・ごはん200g・鶏むね100g）', w.saved.kcal === 596 && w.saved.p === 44 && w.saved.f === 15 && w.saved.c === 75 && w.saved.items.length === 3, w.saved);
+w = world({ m: { ...meal, kcal: 780, p: 50, f: 24, c: 90 } }); await run(w); const kept = w.saved.kcal; w = world({ m: { ...meal, kcal: 780, p: 50, f: 24, c: 90 } });
+await handle(new Request('http://f/', { method: 'POST', headers: { authorization: 'Bearer good' }, body: JSON.stringify({ meal_id: M, redo: true }) }), w.db, env(), w.call);
+ok('「計算し直す」は前の数字を使わない', kept === 780 && w.saved.kcal === 1180, [kept, w.saved.kcal]);
 w = world(); r = await run(w, { origin: 'https://evil.example' }); ok('よそのサイトからは使えない', r.h.get('access-control-allow-origin') === 'https://machamp17.github.io');
 w = world(); r = await run(w, { method: 'OPTIONS' }); ok('事前確認に答える', r.s === 200);
 console.log(results.join('\n')); const f = results.filter((x) => x.startsWith('FAIL')).length; console.log(`\n${results.length - f}/${results.length} passed`); process.exit(f ? 1 : 0);

@@ -54,6 +54,7 @@ create table if not exists public.meals (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 ); -- 消した食事は残さない（行ごと消える。コメントも一緒に消える）
+alter table public.meals add column if not exists items jsonb; -- 計算の内訳（材料・g・kcal・PFC）。サーバーだけが書く。読めるのは本人だけ
 create index if not exists meals_user_time on public.meals (user_id, eaten_at desc);
 alter table public.meals enable row level security;
 drop policy if exists "own meals" on public.meals;
@@ -71,11 +72,11 @@ begin
   if tg_op = 'INSERT' then
     new.user_id := auth.uid ();
     new.created_at := now();
-    new.verdict := null; new.review := null; new.tip := null; new.reviewed_at := null;
+    new.verdict := null; new.review := null; new.tip := null; new.reviewed_at := null; new.items := null;
   else
     new.user_id := old.user_id;
     new.created_at := old.created_at;
-    new.verdict := old.verdict; new.review := old.review; new.tip := old.tip; new.reviewed_at := old.reviewed_at;
+    new.verdict := old.verdict; new.review := old.review; new.tip := old.tip; new.reviewed_at := old.reviewed_at; new.items := old.items;
   end if;
   if new.photo_path is not null and new.photo_path !~ ('^' || auth.uid ()::text || '/[0-9a-z-]+\.jpg$') then
     raise exception 'bad_photo' using errcode = 'P0001';

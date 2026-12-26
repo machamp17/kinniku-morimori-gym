@@ -172,3 +172,9 @@ label.field > .un { position: relative; margin: 0; }
 .key { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 13px; color: var(--sub); }
 .key i { width: 28px; text-align: center; } .key i + i, .key .f { margin-left: 12px; }
 .way + h2.sec { margin-top: 24px; }
+
+/* 計算の内訳 */
+.parts { margin-top: 10px; font-size: 14px; }
+.parts summary { cursor: pointer; color: var(--sub); }
+.parts > div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.parts small { display: block; margin-top: 6px; color: var(--sub); }
